@@ -1,0 +1,51 @@
+import { getEngine, resetEngine } from '@/engine/engine';
+import { ENVELOPE } from '@/engine/config';
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+
+/** Operator and demo controls. Every change still flows through the engine's gated interfaces. */
+export async function POST(req: Request) {
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ ok: false, error: 'invalid JSON' }, 400);
+  }
+  const engine = getEngine();
+  switch (body.action) {
+    case 'scenario': {
+      try {
+        const sc = engine.startScenario(String(body.id));
+        return json({ ok: true, scenario: sc.id });
+      } catch (e) {
+        return json({ ok: false, error: (e as Error).message }, 400);
+      }
+    }
+    case 'approve':
+    case 'reject':
+      return json(engine.operatorDecision(String(body.incidentId), body.action));
+    case 'command': {
+      const rpm = Number(body.rpm);
+      if (!Number.isFinite(rpm) || rpm < 0 || rpm > 5000) return json({ ok: false, error: 'rpm must be a number between 0 and 5000' }, 400);
+      const tamper = body.tamper ? { target_rpm: Number(body.tamperRpm ?? 3000), source: 'unknown_gateway' } : undefined;
+      const rec = engine.issueCommand(Math.round(rpm), 'operator_console', tamper);
+      return json({ ok: true, command_id: rec.command.command_id, status: rec.status });
+    }
+    case 'resume':
+      return json(engine.resumeNormal());
+    case 'healthy':
+      engine.restoreHealthyAsset('Operator restored healthy asset');
+      return json({ ok: true, nominal_rpm: ENVELOPE.nominal_rpm });
+    case 'malformed':
+      engine.injectMalformed();
+      return json({ ok: true });
+    case 'reset':
+      resetEngine();
+      return json({ ok: true });
+    default:
+      return json({ ok: false, error: `unknown action ${String(body.action)}` }, 400);
+  }
+}

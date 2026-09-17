@@ -1,0 +1,7 @@
+node_modules/
+.next/
+out/
+data/audit.jsonl
+.env.local
+*.tsbuildinfo
+next-env.d.ts
