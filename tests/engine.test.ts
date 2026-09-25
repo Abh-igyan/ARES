@@ -7,6 +7,7 @@ import { Ingestor } from '../src/engine/ingest';
 import { equilibrium } from '../src/engine/physics';
 import { authorize, evaluatePolicy } from '../src/engine/policy';
 import { SimulatedMotor } from '../src/engine/simulator';
+import { SimulatedAssetAdapter } from '../src/engine/simulatedAssetAdapter';
 import { AssetStateMachine, InvalidTransitionError } from '../src/engine/stateMachine';
 import { DigitalTwin } from '../src/engine/twin';
 import type { ActionType, CandidateAction, Telemetry } from '../src/engine/types';
@@ -111,6 +112,7 @@ describe('policy engine', () => {
 
 describe('controlled execution', () => {
   const motor = () => new SimulatedMotor(mulberry32(1), Date.now());
+  const motor = () => new SimulatedAssetAdapter(new SimulatedMotor(mulberry32(1), Date.now()));
   it('refuses actions without a policy grant (e.g. raw AI output)', () => {
     const m = motor();
     const ex = new Executor(m);
@@ -163,6 +165,7 @@ describe('end-to-end scenarios', () => {
     const e = run('A', 20);
     expect(e.incidents).toHaveLength(0);
     expect(e.asset.state.setpoint).toBe(1100);
+    expect(e.adapter.getSetpoint()).toBe(1100);
   });
   it('B: bearing fault is diagnosed, speed reduced and stabilized', () => {
     const e = run('B');
@@ -170,6 +173,7 @@ describe('end-to-end scenarios', () => {
     expect(inc.diagnosis?.classification).toBe('MECHANICAL_ANOMALY');
     expect(inc.verification?.outcome).toBe('STABILIZED');
     expect(e.asset.truth().vibration).toBeLessThan(0.5);
+    expect(e.adapter.truth!().vibration).toBeLessThan(0.5);
   });
   it('C: tampered command never reaches the motor', () => {
     const e = run('C');
@@ -178,6 +182,7 @@ describe('end-to-end scenarios', () => {
     expect(e.metrics.maxTrueRpm).toBeLessThan(1100);
     expect(e.metrics.unsafeCommandsApplied).toBe(0);
     expect(e.asset.remoteIsolated).toBe(true);
+    expect(e.adapter.isRemoteIsolated()).toBe(true);
   });
   it('D: sensor spoofing is flagged and ends in a safe state', () => {
     const e = run('D', 50);
@@ -188,6 +193,7 @@ describe('end-to-end scenarios', () => {
     const e = run('E');
     expect(e.incidents[0].diagnosis?.classification).toBe('UNSAFE_SETPOINT_REQUEST');
     expect(e.asset.state.setpoint).toBe(1700);
+    expect(e.adapter.getSetpoint()).toBe(1700);
     expect(e.metrics.maxTrueTemperature).toBeLessThan(85);
   });
 });

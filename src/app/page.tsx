@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { EngineSnapshot } from '@/engine/engine';
+import AssetCards from '@/components/AssetCards';
 import AssetStatus from '@/components/AssetStatus';
 import AuditTimeline from '@/components/AuditTimeline';
 import BaselinePanel from '@/components/BaselinePanel';
 import CommandPanel from '@/components/CommandPanel';
 import DecisionCard from '@/components/DecisionCard';
+import ExecutionTimeline from '@/components/ExecutionTimeline';
 import IncidentPanel from '@/components/IncidentPanel';
 import PipelineStrip from '@/components/PipelineStrip';
 import ScenarioBar from '@/components/ScenarioBar';
@@ -39,6 +41,7 @@ export default function Dashboard() {
     msgTimer.current = setTimeout(() => setMsg(undefined), 3500);
   };
 
+  const [showDrawer, setShowDrawer] = useState(false);
   const inc = snap?.active ?? snap?.lastIncident;
 
   return (
@@ -48,54 +51,67 @@ export default function Dashboard() {
           <h1>
             AR<span>E</span>S
           </h1>
-          <small>Autonomous Rugged Edge Sentinel · policy-gated, twin-validated, auditable edge decisions</small>
+          <small>Deterministic modular orchestration for cyber-physical decision systems</small>
         </div>
         <span className="spacer" />
         {msg && <span className="chip" style={{ color: 'var(--accent)', borderColor: 'var(--accent)' }}>{msg}</span>}
         <span className="chip">
-          <span className={`dot ${connected ? 'live' : ''}`} /> {connected ? 'edge node live' : 'connecting…'}
+          <span className={`dot ${connected ? 'live' : ''}`} /> {connected ? 'Engine ONLINE' : 'Connecting…'}
         </span>
         {snap && (
           <>
-            <span className="chip">
-              t <b>{snap.t.toFixed(1)} s</b>
-            </span>
-            <span className="chip" title="Per-tick pipeline compute time (p95)">
-              tick p95 <b>{snap.perf.tick_p95_ms} ms</b>
-            </span>
-            <span className="chip" title="Diagnosis + candidates + policy + twin compute time for the last incident">
-              decision <b>{snap.perf.last_decision_ms ?? '-'} ms</b>
-            </span>
-            <span className="chip">
-              heap <b>{snap.perf.heap_mb} MB</b>
+            <span className="chip">Asset ID: <b>MOTOR-01</b></span>
+            <span className="chip" style={{color: 'var(--text)', backgroundColor: '#3b82f640'}}>
+              Mode: <b>{snap.assetMode}</b>
             </span>
           </>
         )}
       </header>
 
-      <ScenarioBar snap={snap} onBusy={toast} />
-
-      {!snap && <div className="panel empty">Connecting to the ARES edge engine…</div>}
+      {snap && <ScenarioBar snap={snap} onBusy={toast} />}
+      {!snap && <div className="panel empty" style={{marginTop: 16}}>Connecting to the ARES edge engine…</div>}
 
       {snap && (
         <>
-          <PipelineStrip snap={snap} />
-          <div className="grid-main">
-            <TelemetryCharts snap={snap} />
-            <div className="stack">
-              <AssetStatus snap={snap} />
-              <CommandPanel snap={snap} />
+          <AssetCards snap={snap} />
+          
+          <div className="layout-split">
+            <div className="layout-left stack">
+              <PipelineStrip snap={snap} />
+              <TelemetryCharts snap={snap} />
+              <div className="panel">
+                <div className="panel-title">Execution & Verification Timeline</div>
+                {inc ? <ExecutionTimeline incident={inc} /> : <div className="empty">No recent incidents</div>}
+              </div>
+            </div>
+            
+            <div className="layout-right stack">
+              <DecisionCard inc={inc} pending={!!snap.pendingApproval} onMsg={toast} />
             </div>
           </div>
-          <div className="grid-decision">
-            <IncidentPanel inc={inc} live={!!snap.active} />
-            <DecisionCard inc={inc} pending={!!snap.pendingApproval} onMsg={toast} />
-            <AuditTimeline inc={inc} snap={snap} />
+
+          <div className="drawer-container">
+            <button className="drawer-header" onClick={() => setShowDrawer(!showDrawer)}>
+              <span>{showDrawer ? '▼' : '▶'} Advanced Diagnostics & Evaluation Modules</span>
+              {snap.diagnostics && <span className="muted small">Heap: {snap.diagnostics.heap_mb}MB · Tick p95: {snap.diagnostics.tick_p95_ms}ms · Twin: {snap.diagnostics.twin_p50_ms}ms</span>}
+            </button>
+            {showDrawer && (
+              <div className="drawer-content stack">
+                <div className="grid-main">
+                  <CommandPanel snap={snap} />
+                  <AssetStatus snap={snap} />
+                </div>
+                <div className="grid-main" style={{gridTemplateColumns: '1fr 1fr'}}>
+                  <IncidentPanel inc={inc} live={!!snap.active} />
+                  <AuditTimeline inc={inc} snap={snap} />
+                </div>
+                <BaselinePanel />
+              </div>
+            )}
           </div>
-          <BaselinePanel />
+
           <div className="footer">
-            Simulated motor MOTOR-01 · Level-2 physics-informed twin · deterministic cyber-event simulator · residual model trained on {snap.perf.ml_model_samples} normal samples · no AI output can
-            reach the actuator
+            Deterministic modular orchestration · Rule-based baseline for the future multi-agent ARES architecture · Simulated motor MOTOR-01 · Mode: {snap.assetMode}
           </div>
         </>
       )}

@@ -37,127 +37,129 @@ export default function DecisionCard({ inc, pending, onMsg }: { inc?: Incident; 
   };
 
   const pendingActions = inc?.candidates.filter((c) => c.policy?.decision === 'REQUIRE_OPERATOR_APPROVAL' && !c.operator) ?? [];
+  const primaryCandidate = inc?.candidates.find(c => c.policy?.decision === 'ALLOW' || c.policy?.decision === 'ALLOW_WITH_CONSTRAINTS' || c.policy?.decision === 'REQUIRE_OPERATOR_APPROVAL') || inc?.candidates[0];
+  const [showDetails, setShowDetails] = useState(false);
 
   return (
-    <div className="panel">
+    <div className="panel decision-active">
       <div className="panel-title">
-        Decision record
-        <span className="tag policy">policy</span>
-        <span className="tag predicted">twin</span>
-        <span className="tag sim">simulated execution</span>
+        Active Decision Panel
+        <span className="tag policy">deterministic logic</span>
+        {primaryCandidate?.twin && <span className="tag predicted">twin validated</span>}
       </div>
-      {!inc && <div className="empty">Candidate actions, policy results and twin validations appear here.</div>}
-      {inc && pending && pendingActions.length > 0 && (
-        <div className="approval">
-          <div className="t">
-            <b className="warnc">Operator approval required</b>
-            <div className="small">
-              {pendingActions.map((p) => `${pretty(p.action.action_type)}: ${p.policy.reasons.join('; ')}`).join(' · ')}
-            </div>
+      
+      {!inc ? (
+        <div className="empty">No active incidents. System operating within normal parameters.</div>
+      ) : (
+        <div className="da-body">
+          <div className="da-header">
+            <div className="da-title">{pretty(inc.trigger_type)} Incident</div>
+            <div className={`da-severity da-${inc.severity}`}>{inc.severity}</div>
+            <div className={`da-status da-${inc.status.toLowerCase()}`}>{inc.status}</div>
           </div>
-          <button className="btn primary" onClick={() => decide('approve')}>
-            Approve
-          </button>
-          <button className="btn danger" onClick={() => decide('reject')}>
-            Reject
-          </button>
-        </div>
-      )}
-      {inc && inc.candidates.length === 0 && <div className="empty">Generating bounded candidate actions…</div>}
-      <div className="cands">
-        {inc?.candidates.map((c) => (
-          <div className="cand" key={c.action.action_id}>
-            <div className="cand-top">
-              <span className="cand-name">{c.action.action_type}</span>
-              {c.action.parameters.target_rpm !== undefined && <span className="chip">{c.action.parameters.target_rpm} rpm</span>}
-              <span className="chip">risk {c.action.risk_level}</span>
-              <span className="muted small" style={{ marginLeft: 'auto' }}>
-                {c.action.action_id} · {pretty(c.action.source)}
+          
+          <div className="da-diagnosis">
+            <strong>Diagnosis:</strong> {inc.diagnosis?.classification ? pretty(inc.diagnosis.classification) : 'Analyzing...'}
+            {inc.diagnosis?.evidence && (
+              <ul className="da-evidence">
+                {inc.diagnosis.evidence.slice(0, 2).map((e, i) => <li key={i}>{e}</li>)}
+              </ul>
+            )}
+          </div>
+          
+          {primaryCandidate && (
+            <div className="da-action">
+              <strong>Proposed Action:</strong> 
+              <span className="da-action-name">
+                {pretty(primaryCandidate.action.action_type)}
+                {primaryCandidate.action.parameters.target_rpm !== undefined ? ` to ${primaryCandidate.action.parameters.target_rpm} rpm` : ''}
               </span>
-            </div>
-            <div className="cand-flow">
-              <span className="lbl">intent</span>
-              <span>{c.action.expected_effect}</span>
-              {c.twin && (
-                <>
-                  <span className="lbl">twin</span>
-                  <span>
-                    <span className={`verdict v-${c.twin.result}`}>{c.twin.result}</span>
-                    {c.twin.explanation} <span className="muted mono small">({c.twin.latency_ms.toFixed(2)} ms)</span>
-                  </span>
-                </>
-              )}
-              <span className="lbl">policy</span>
-              <span>
-                {c.policy ? (
-                  <>
-                    <span className={`verdict v-${c.policy.decision}`}>{c.policy.decision}</span>
-                    {c.policy.reasons.join('; ')}
-                    {c.policy.fired_policies.length > 0 && <span className="muted mono small"> [{c.policy.fired_policies.join(', ')}]</span>}
-                  </>
-                ) : (
-                  <span className="muted">validating…</span>
+              <div className="da-reason">{primaryCandidate.action.reason}</div>
+              
+              <div className="da-gates">
+                {primaryCandidate.twin && (
+                  <div className="da-gate">
+                    <span className="lbl">Twin Result:</span>
+                    <span className={`verdict v-${primaryCandidate.twin.result}`}>{primaryCandidate.twin.result}</span>
+                    <span className="da-detail">{primaryCandidate.twin.explanation}</span>
+                  </div>
                 )}
-              </span>
-              {c.operator && (
-                <>
-                  <span className="lbl">operator</span>
-                  <span className={c.operator.decision === 'approved' ? 'good' : 'bad'}>{c.operator.decision}</span>
-                </>
-              )}
-              {c.execution && (
-                <>
-                  <span className="lbl">execution</span>
-                  <span>
-                    <span className={`verdict v-${c.execution.status}`}>{c.execution.status}</span>
-                    {c.execution.detail}
-                  </span>
-                </>
-              )}
+                {primaryCandidate.policy && (
+                  <div className="da-gate">
+                    <span className="lbl">Policy Engine:</span>
+                    <span className={`verdict v-${primaryCandidate.policy.decision}`}>{primaryCandidate.policy.decision}</span>
+                    <span className="da-detail">{primaryCandidate.policy.reasons[0]}</span>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
-      {inc?.verification && (
-        <div className="cand" style={{ marginTop: 8 }}>
-          <div className="cand-top">
-            <span className="cand-name">VERIFICATION</span>
-            <span className={`verdict v-${inc.verification.outcome}`}>{inc.verification.outcome}</span>
-            <span className="muted small" style={{ marginLeft: 'auto' }}>
-              {inc.verification.verification_id}
-            </span>
-          </div>
-          <ul className="evidence">
-            {inc.verification.details.map((d, i) => (
-              <li key={i}>{d}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {inc?.disposition && (
-        <div className="small" style={{ marginTop: 8 }}>
-          <span className="muted">Disposition:</span> <b>{inc.disposition}</b>
-          {inc.decision_latency_ms !== undefined && <span className="muted mono"> · decision compute {inc.decision_latency_ms.toFixed(2)} ms</span>}
-        </div>
-      )}
-      {inc && (
-        <div className="explain">
-          <div className="panel-title" style={{ marginBottom: 4 }}>
-            Operator explanation <span className="tag ai">AI generated · read-only</span>
-            <span className="spacer" />
-            <button className="btn" onClick={explain} disabled={loading}>
-              {loading ? 'Explaining…' : exp ? 'Refresh' : 'Explain with AI'}
+          )}
+
+          {pending && pendingActions.length > 0 && (
+            <div className="approval">
+              <div className="t">
+                <b className="warnc">Operator approval required</b>
+              </div>
+              <button className="btn primary" onClick={() => decide('approve')}>Approve Action</button>
+              <button className="btn danger" onClick={() => decide('reject')}>Reject</button>
+            </div>
+          )}
+          
+          {inc.disposition && (
+            <div className="da-disposition">
+              <strong>Outcome:</strong> {inc.disposition}
+            </div>
+          )}
+
+          <div className="da-toggle">
+            <button className="btn ghost drawer-toggle" onClick={() => setShowDetails(!showDetails)}>
+              {showDetails ? 'Hide technical details' : 'Show technical evaluation & AI analysis'}
             </button>
           </div>
-          {exp && (
-            <>
-              <div className="small muted">
-                source: <b className={exp.source === 'llm' ? 'good' : 'warnc'}>{exp.source === 'llm' ? `LLM (${exp.model})` : 'deterministic template'}</b> · {exp.latency_ms} ms
-                {exp.note ? ` · ${exp.note}` : ''}
+          
+          {showDetails && (
+            <div className="da-details-drawer">
+              <div className="cands">
+                {inc.candidates.map((c) => (
+                  <div className="cand" key={c.action.action_id}>
+                    <div className="cand-top">
+                      <span className="cand-name">{c.action.action_type}</span>
+                      {c.action.parameters.target_rpm !== undefined && <span className="chip">{c.action.parameters.target_rpm} rpm</span>}
+                      <span className="muted small" style={{ marginLeft: 'auto' }}>{c.action.action_id}</span>
+                    </div>
+                    <div className="cand-flow">
+                      <span className="lbl">policy</span>
+                      <span>
+                        {c.policy ? (
+                          <>
+                            <span className={`verdict v-${c.policy.decision}`}>{c.policy.decision}</span>
+                            {c.policy.fired_policies.length > 0 && <span className="muted mono small"> [{c.policy.fired_policies.join(', ')}]</span>}
+                          </>
+                        ) : <span className="muted">validating…</span>}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <p>{exp.text}</p>
-              <div className="small muted">The explanation layer has no path to the policy engine or executor. It cannot trigger actions.</div>
-            </>
+              
+              <div className="explain">
+                <div className="panel-title" style={{ marginBottom: 4 }}>
+                  AI Explanation <span className="tag ai">read-only</span>
+                  <span className="spacer" />
+                  <button className="btn" onClick={explain} disabled={loading}>
+                    {loading ? 'Explaining…' : exp ? 'Refresh' : 'Generate'}
+                  </button>
+                </div>
+                {exp && (
+                  <>
+                    <div className="small muted">
+                      source: <b className={exp.source === 'llm' ? 'good' : 'warnc'}>{exp.source === 'llm' ? `LLM (${exp.model})` : 'fallback template'}</b>
+                    </div>
+                    <p style={{marginTop: 4, fontSize: '0.9rem'}}>{exp.text}</p>
+                  </>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}

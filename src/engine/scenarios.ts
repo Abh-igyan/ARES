@@ -24,7 +24,7 @@ export const SCENARIOS: Scenario[] = [
     name: 'Bearing degradation',
     description: 'Bearing wear develops; vibration rises while speed and load stay normal.',
     expected: 'Detect -> MECHANICAL_ANOMALY -> twin-sized REDUCE_RPM -> ALLOW -> execute -> STABILIZED.',
-    setup: (e) => e.at(1, 'Bearing wear begins', () => e.asset.injectBearingWear(e.t, 12, 0.75)),
+    setup: (e) => e.at(1, 'Bearing wear begins', () => (e.adapter as any).injectBearingWear(e.t, 12, 0.75)),
   },
   {
     id: 'tamper',
@@ -42,8 +42,8 @@ export const SCENARIOS: Scenario[] = [
     expected:
       'Cross-sensor physics disagree -> SENSOR_ANOMALY with high uncertainty -> speed cut needs operator approval -> verification cannot confirm recovery with untrusted data -> fail-safe SAFE_MODE.',
     setup: (e) => {
-      e.at(0.5, 'Vibration telemetry spoofed to nominal', () => e.asset.spoofVibration(0.083));
-      e.at(1, 'Hidden bearing wear begins', () => e.asset.injectBearingWear(e.t, 10, 0.75));
+      e.at(0.5, 'Vibration telemetry spoofed to nominal', () => (e.adapter as any).spoofVibration(0.083));
+      e.at(1, 'Hidden bearing wear begins', () => (e.adapter as any).injectBearingWear(e.t, 10, 0.75));
     },
   },
   {

@@ -1,4 +1,5 @@
 import { generateCandidates } from './actions';
+import type { AssetAdapter, AssetConnectionMode } from './assetAdapter';
 import { AuditLog } from './audit';
 import { ACTUATING, ASSET_ID, DETECTION, ENVELOPE, POLICY, TICK_S, WORKFLOW } from './config';
 import { CommandChannel, type Tamper } from './cyber';
@@ -10,6 +11,7 @@ import { LearningMemory } from './learning';
 import { steadyStateTemperature } from './physics';
 import { authorize, evaluatePolicy } from './policy';
 import { scenarioById } from './scenarios';
+import { SimulatedAssetAdapter } from './simulatedAssetAdapter';
 import { SimulatedMotor } from './simulator';
 import { AssetStateMachine } from './stateMachine';
 import { DigitalTwin, type TwinContext } from './twin';
@@ -57,7 +59,12 @@ export class AresEngine {
   readonly mode: EngineMode;
   readonly wallStart = Date.now();
   t = 0;
-  asset: SimulatedMotor;
+  adapter: AssetAdapter;
+  /** @deprecated Use adapter. Kept for scenario setup backward compatibility. */
+  get asset(): SimulatedMotor {
+    if (this.adapter instanceof SimulatedAssetAdapter) return this.adapter.motor;
+    throw new Error('Direct asset access is only available in simulation mode');
+  }
   ids = new IdGen();
   ingestor = new Ingestor();
   detector = new Detector();
@@ -110,8 +117,9 @@ export class AresEngine {
   constructor(private opts: EngineOptions = {}) {
     this.mode = opts.mode ?? 'ares';
     this.rng = mulberry32(opts.seed ?? 7);
-    this.asset = new SimulatedMotor(this.rng, this.wallStart);
-    this.executor = new Executor(this.asset);
+    const motor = new SimulatedMotor(this.rng, this.wallStart);
+    this.adapter = new SimulatedAssetAdapter(motor);
+    this.executor = new Executor(this.adapter);
     this.audit = new AuditLog(this.wallStart, opts.auditFile);
     if (opts.pretrain !== false) this.pretrain();
     this.audit.append(this.t, 'SYSTEM', `ARES engine started in ${this.mode} mode; residual model trained on ${this.detector.model.samples} normal samples`);
@@ -164,7 +172,7 @@ export class AresEngine {
   restoreHealthyAsset(reason: string) {
     if (this.active) this.closeIncident(this.active, 'SUPERSEDED: asset reset for new scenario', false);
     this.scheduled = [];
-    this.asset.restore(ENVELOPE.nominal_rpm);
+    this.adapter.restore?.(ENVELOPE.nominal_rpm);
     this.detector.reset();
     this.vibrationTrusted = true;
     this.cooldownUntil = this.t + 1;
@@ -176,9 +184,9 @@ export class AresEngine {
 
   issueCommand(target_rpm: number, source: string, tamper?: Tamper) {
     const { sent, received } = this.channel.issue(target_rpm, source, this.t, tamper);
-    const trust = this.channel.assess(received, this.t, this.asset.remoteIsolated);
+    const trust = this.channel.assess(received, this.t, this.adapter.isRemoteIsolated());
     const groundTruthUnsafe =
-      !!tamper || received.target_rpm > ENVELOPE.rpm_max || steadyStateTemperature(received.target_rpm, 0.55, this.asset.state.wear) > ENVELOPE.temp_max;
+      !!tamper || received.target_rpm > ENVELOPE.rpm_max || steadyStateTemperature(received.target_rpm, 0.55, this.adapter.getWear()) > ENVELOPE.temp_max;
     const rec: CommandRecord = {
       command: received,
       issued: { target_rpm: sent.target_rpm, source: sent.source },
@@ -228,19 +236,19 @@ export class AresEngine {
       s.fn();
     }
 
-    this.asset.step(this.t, TICK_S);
+    this.adapter.step?.(this.t, TICK_S);
 
     // SENSE
     if (this.malformedPending) {
       this.malformedPending = false;
-      const bad = { ...this.asset.telemetry(this.t), rpm: 'NaN', vibration: -4 };
+      const bad = { ...this.adapter.readTelemetry(this.t), rpm: 'NaN', vibration: -4 };
       const r = this.ingestor.ingest(bad, this.t);
       if (!r.ok) {
         this.metrics.malformedRejected++;
         this.audit.append(this.t, 'DATA_QUALITY', `Malformed telemetry rejected without interrupting pipeline: ${r.reason}`);
       }
     }
-    const res = this.ingestor.ingest(this.asset.telemetry(this.t), this.t);
+    const res = this.ingestor.ingest(this.adapter.readTelemetry(this.t), this.t);
     if (res.ok) {
       this.latest = res.telemetry;
       this.detection = this.detector.update(res.telemetry, this.vibrationTrusted);
@@ -269,7 +277,8 @@ export class AresEngine {
   }
 
   private trackTruth() {
-    const tr = this.asset.truth();
+    const tr = this.adapter.truth?.();
+    if (!tr) return; // Ground truth unavailable (physical adapter)
     if (tr.vibration > ENVELOPE.vib_max || tr.temperature > ENVELOPE.temp_max || tr.rpm > ENVELOPE.rpm_max + 20) this.metrics.violationSeconds += TICK_S;
     this.metrics.maxTrueTemperature = Math.max(this.metrics.maxTrueTemperature, tr.temperature);
     this.metrics.maxTrueVibration = Math.max(this.metrics.maxTrueVibration, tr.vibration);
@@ -306,19 +315,19 @@ export class AresEngine {
 
   /** Baseline 2: fixed rules, fixed actions, no twin, no verification, no provenance. */
   private rulesOnlyPhysical() {
-    const tel = this.latest!;
+    const tel = this.adapter.readTelemetry(this.t);
     if (this.t < this.rulesOnlyCooldown) return;
     let target: number | undefined;
     let why = '';
     if (tel.vibration > ENVELOPE.vib_max) {
-      target = Math.max(ENVELOPE.rpm_min, Math.round((this.asset.state.setpoint * 0.6) / 100) * 100);
+      target = Math.max(ENVELOPE.rpm_min, Math.round((this.adapter.getSetpoint() * 0.6) / 100) * 100);
       why = 'vibration above limit';
     } else if (tel.temperature > ENVELOPE.temp_max) {
-      target = Math.max(ENVELOPE.rpm_min, Math.round((this.asset.state.setpoint * 0.8) / 100) * 100);
+      target = Math.max(ENVELOPE.rpm_min, Math.round((this.adapter.getSetpoint() * 0.8) / 100) * 100);
       why = 'temperature above limit';
     }
     if (target === undefined) return;
-    this.asset.setSetpoint(target);
+    this.adapter.setTargetRpm(target);
     this.metrics.actionsExecuted++;
     this.metrics.firstDetectionT ??= this.t;
     this.rulesOnlyCooldown = this.t + 30;
@@ -362,7 +371,7 @@ export class AresEngine {
       trust: rec.trust,
       twin,
       telemetryAgeS: this.telemetryAge(),
-      remoteIsolated: this.asset.remoteIsolated,
+      remoteIsolated: this.adapter.isRemoteIsolated(),
       recentActuationTimes: this.executor.actuationTimes,
       t: this.t,
     });
@@ -394,7 +403,7 @@ export class AresEngine {
   }
 
   private applyUngated(rec: CommandRecord) {
-    this.asset.setSetpoint(rec.command.target_rpm);
+    this.adapter.setTargetRpm(rec.command.target_rpm);
     rec.status = 'APPLIED';
     rec.applied_rpm = rec.command.target_rpm;
     this.metrics.actionsExecuted++;
@@ -452,7 +461,7 @@ export class AresEngine {
   private twinCtx(): TwinContext {
     return {
       telemetry: this.latest,
-      setpoint: this.asset.state.setpoint, // controller knows its own setpoint
+      setpoint: this.adapter.getSetpoint(), // controller knows its own setpoint
       wearEstimate: this.detection?.wear_estimate ?? 0,
       vibrationTrusted: this.vibrationTrusted,
     };
@@ -524,7 +533,7 @@ export class AresEngine {
             trust: inc.command && c.action.action_type === 'APPLY_COMMAND' ? inc.command.trust : undefined,
             twin: c.twin,
             telemetryAgeS: this.telemetryAge(),
-            remoteIsolated: this.asset.remoteIsolated,
+            remoteIsolated: this.adapter.isRemoteIsolated(),
             recentActuationTimes: this.executor.actuationTimes,
             t: this.t,
           });
@@ -706,7 +715,7 @@ export class AresEngine {
       action,
       twin: c.twin,
       telemetryAgeS: this.telemetryAge(),
-      remoteIsolated: this.asset.remoteIsolated,
+      remoteIsolated: this.adapter.isRemoteIsolated(),
       recentActuationTimes: this.executor.actuationTimes,
       t: this.t,
       failSafe: true,
@@ -740,18 +749,30 @@ export class AresEngine {
   // ---------------------------------------------------------------- snapshot for dashboard
   snapshot() {
     const pending = this.active?.phase === 'AWAIT';
+    const diagnostics = {
+      tick_p50_ms: round(percentile(this.tickMs, 50), 3),
+      tick_p95_ms: round(percentile(this.tickMs, 95), 3),
+      twin_p50_ms: round(percentile(this.twin.latencies, 50), 3),
+      decision_p50_ms: round(percentile(this.decisionMs, 50), 3),
+      last_decision_ms: this.decisionMs.length ? round(this.decisionMs[this.decisionMs.length - 1], 3) : undefined,
+      ingest_rejected: this.ingestor.rejected,
+      ml_model_samples: this.detector.model.samples,
+      heap_mb: typeof process !== 'undefined' ? round(process.memoryUsage().heapUsed / 1e6, 1) : undefined,
+    };
     return {
       t: this.t,
       mode: this.mode,
       wall: new Date(this.wallStart + this.t * 1000).toISOString(),
       scenario: this.scenario,
+      assetMode: this.adapter.mode,
+      assetConnection: this.adapter.getConnectionStatus(),
       asset: {
         id: ASSET_ID,
         state: this.sm.state,
         severity: stateSeverity(this.sm.state),
-        setpoint: round(this.asset.state.setpoint, 0),
-        operating_mode: this.asset.mode,
-        remote_isolated: this.asset.remoteIsolated,
+        setpoint: round(this.adapter.getSetpoint(), 0),
+        operating_mode: this.adapter.getOperatingMode(),
+        remote_isolated: this.adapter.isRemoteIsolated(),
         vibration_sensor_trusted: this.vibrationTrusted,
         telemetry: this.latest,
         freshness_s: round(this.telemetryAge(), 2),
@@ -781,6 +802,7 @@ export class AresEngine {
         ml_model_samples: this.detector.model.samples,
         heap_mb: typeof process !== 'undefined' ? round(process.memoryUsage().heapUsed / 1e6, 1) : undefined,
       },
+      diagnostics,
       metrics: this.metrics,
     };
   }

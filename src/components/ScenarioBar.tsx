@@ -4,46 +4,66 @@ import { useState } from 'react';
 import type { EngineSnapshot } from '@/engine/engine';
 import { control } from './api';
 
-const SCENARIOS = [
-  { id: 'normal', k: 'A', n: 'Normal operation', d: 'Trusted command 1100 rpm passes all gates' },
-  { id: 'bearing', k: 'B', n: 'Bearing degradation', d: 'Vibration rises, twin-sized speed cut' },
-  { id: 'tamper', k: 'C', n: 'MITM tampering', d: '1200 rpm rewritten to 3000 in transit' },
-  { id: 'spoof', k: 'D', n: 'Sensor spoofing', d: 'Vibration faked healthy, physics disagree' },
-  { id: 'overspeed', k: 'E', n: 'Unsafe setpoint', d: 'Trusted 1900 rpm overheats per twin' },
+const PRIMARY_SCENARIOS = [
+  { id: 'normal', k: 'A', n: 'Normal operation' },
+  { id: 'bearing', k: 'B', n: 'Physical Fault (Bearing)' },
+  { id: 'tamper', k: 'C', n: 'Command tampering (simulated in-transit modification)' },
+];
+
+const ADVANCED_SCENARIOS = [
+  { id: 'spoof', k: 'D', n: 'Sensor spoofing' },
+  { id: 'overspeed', k: 'E', n: 'Unsafe setpoint' },
 ];
 
 export default function ScenarioBar({ snap, onBusy }: { snap?: EngineSnapshot; onBusy?: (msg: string) => void }) {
   const [rpm, setRpm] = useState(1200);
   const [tamper, setTamper] = useState(false);
+  const [selectedScenario, setSelectedScenario] = useState('normal');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
   const run = async (body: Record<string, unknown>, label: string) => {
     const r = await control(body);
     onBusy?.(r.ok ? label : `Error: ${r.error}`);
   };
+
+  const handleRunScenario = () => {
+    const s = [...PRIMARY_SCENARIOS, ...ADVANCED_SCENARIOS].find(x => x.id === selectedScenario);
+    if (s) run({ action: 'scenario', id: s.id }, `Scenario ${s.k} started`);
+  };
+
   return (
-    <div className="panel">
-      <div className="panel-title">
-        Scenarios <span className="tag sim">simulated asset & cyber events</span>
-      </div>
-      <div className="scenarios">
-        {SCENARIOS.map((s) => (
-          <button key={s.id} className={`sc-btn ${snap?.scenario?.id === s.id ? 'active' : ''}`} onClick={() => run({ action: 'scenario', id: s.id }, `Scenario ${s.k} started`)}>
-            <span className="k">{s.k}</span>
-            <span className="n">{s.n}</span>
-            <span className="d">{s.d}</span>
-          </button>
-        ))}
-      </div>
-      <div className="controls">
-        <label>
-          Operator command
-          <input className="input" type="number" value={rpm} min={0} max={5000} step={100} onChange={(e) => setRpm(Number(e.target.value))} />
-          rpm
-        </label>
-        <label>
-          <input type="checkbox" checked={tamper} onChange={(e) => setTamper(e.target.checked)} /> MITM rewrites to 3000
-        </label>
-        <button className="btn" onClick={() => run({ action: 'command', rpm, tamper }, `Command ${rpm} rpm sent`)}>
-          Send command
+    <div className="panel scenario-compact">
+      <div className="sc-main-row">
+        <div className="sc-group">
+          <span className="sc-label">Scenario:</span>
+          <select 
+            className="input" 
+            value={selectedScenario} 
+            onChange={(e) => setSelectedScenario(e.target.value)}
+          >
+            <optgroup label="Primary Demos">
+              {PRIMARY_SCENARIOS.map(s => <option key={s.id} value={s.id}>{s.k} - {s.n}</option>)}
+            </optgroup>
+            <optgroup label="Advanced">
+              {ADVANCED_SCENARIOS.map(s => <option key={s.id} value={s.id}>{s.k} - {s.n}</option>)}
+            </optgroup>
+          </select>
+          <button className="btn primary" onClick={handleRunScenario}>Run Scenario</button>
+        </div>
+
+        <div className="sc-divider" />
+
+        <div className="sc-group">
+          <span className="sc-label">Cmd:</span>
+          <input className="input" type="number" value={rpm} min={0} max={5000} step={100} onChange={(e) => setRpm(Number(e.target.value))} style={{ width: '80px' }} />
+          <span className="sc-label">rpm</span>
+          <button className="btn" onClick={() => run({ action: 'command', rpm, tamper }, `Command ${rpm} rpm sent`)}>Send</button>
+        </div>
+
+        <div style={{ flex: 1 }} />
+        
+        <button className="btn ghost drawer-toggle" onClick={() => setShowAdvanced(!showAdvanced)}>
+          {showAdvanced ? 'Hide Advanced Controls' : 'Advanced Controls'}
         </button>
         <span className="spacer" style={{ flex: 1 }} />
         <button className="btn ghost" onClick={() => run({ action: 'malformed' }, 'Malformed packet injected')}>
@@ -61,6 +81,20 @@ export default function ScenarioBar({ snap, onBusy }: { snap?: EngineSnapshot; o
           Reset engine
         </button>
       </div>
+
+      {showAdvanced && (
+        <div className="sc-advanced-row">
+          <label>
+            <input type="checkbox" checked={tamper} onChange={(e) => setTamper(e.target.checked)} /> MITM rewrites to 3000
+          </label>
+          <button className="btn ghost" onClick={() => run({ action: 'malformed' }, 'Malformed packet injected')}>Inject malformed packet</button>
+          <button className="btn ghost" onClick={() => run({ action: 'healthy' }, 'Healthy asset restored')}>Restore healthy asset</button>
+          {snap?.asset.state === 'SAFE_MODE' && (
+            <button className="btn primary" onClick={() => run({ action: 'resume' }, 'Resumed normal operation')}>Resume from safe mode</button>
+          )}
+          <button className="btn danger" onClick={() => run({ action: 'reset' }, 'Engine reset')}>Reset engine</button>
+        </div>
+      )}
     </div>
   );
 }

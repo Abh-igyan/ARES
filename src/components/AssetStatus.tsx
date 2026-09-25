@@ -26,9 +26,8 @@ export default function AssetStatus({ snap }: { snap: EngineSnapshot }) {
   return (
     <div className="panel">
       <div className="panel-title">
-        Asset state <span className="tag observed">observed</span>
+        Diagnostic Asset State <span className="tag observed">observed</span>
       </div>
-      <div className={`state-big sev-${a.severity}`}>{pretty(a.state)}</div>
       {d && (
         <>
           <Gauge value={d.score} label="Anomaly score (fused)" />
@@ -36,7 +35,7 @@ export default function AssetStatus({ snap }: { snap: EngineSnapshot }) {
           <Gauge value={d.ml_score} label="Statistical residual model" />
         </>
       )}
-      <dl className="kv">
+      <dl className="kv" style={{marginTop: 12}}>
         <dt>Setpoint</dt>
         <dd>{a.setpoint} rpm</dd>
         <dt>Operating mode</dt>
