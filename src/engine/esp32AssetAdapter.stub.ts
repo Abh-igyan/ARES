@@ -44,6 +44,7 @@ import type { Telemetry } from './types';
  */
 export class Esp32AssetAdapter implements AssetAdapter {
   readonly mode = 'HARDWARE_IN_THE_LOOP' as const;
+  readonly supportsActuation = true;
 
   constructor(
     private _config: {
@@ -85,7 +86,7 @@ export class Esp32AssetAdapter implements AssetAdapter {
   }
 
   getConnectionStatus(): AssetConnectionStatus {
-    return { connected: false, mode: 'HARDWARE_IN_THE_LOOP', detail: 'ESP32 adapter not yet implemented' };
+    return { connected: false, mode: 'HARDWARE_IN_THE_LOOP', actuation_enabled: true, detail: 'ESP32 adapter not yet implemented' };
   }
 
   getSetpoint(): number {
@@ -125,4 +126,3 @@ export class Esp32AssetAdapter implements AssetAdapter {
     throw new Error('Ground truth is not available from a physical asset');
   }
 }
-

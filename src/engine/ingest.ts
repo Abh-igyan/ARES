@@ -16,6 +16,9 @@ const TelemetrySchema = z.object({
   operating_mode: z.enum(['AUTO', 'LOCAL', 'SAFE_MODE']),
   source_id: z.string().min(1),
   data_quality: z.enum(['valid', 'suspect', 'invalid']),
+  telemetry_profile: z.enum(['simulated_motor', 'arduino_ir_sw420']).default('simulated_motor'),
+  rpm_pulses: z.number().int().nonnegative().optional(),
+  vibration_events_per_sec: z.number().finite().nonnegative().optional(),
 });
 
 export type IngestResult =

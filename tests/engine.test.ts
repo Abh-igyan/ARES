@@ -8,6 +8,7 @@ import { equilibrium } from '../src/engine/physics';
 import { authorize, evaluatePolicy } from '../src/engine/policy';
 import { SimulatedMotor } from '../src/engine/simulator';
 import { SimulatedAssetAdapter } from '../src/engine/simulatedAssetAdapter';
+import { PhysicalArduinoAssetAdapter } from '../src/engine/physicalArduinoAssetAdapter';
 import { AssetStateMachine, InvalidTransitionError } from '../src/engine/stateMachine';
 import { DigitalTwin } from '../src/engine/twin';
 import type { ActionType, CandidateAction, Telemetry } from '../src/engine/types';
@@ -29,6 +30,7 @@ const tel = (rpm = 1000): Telemetry => {
     operating_mode: 'AUTO',
     source_id: 'gw',
     data_quality: 'valid',
+    telemetry_profile: 'simulated_motor',
   };
 };
 
@@ -111,14 +113,13 @@ describe('policy engine', () => {
 });
 
 describe('controlled execution', () => {
-  const motor = () => new SimulatedMotor(mulberry32(1), Date.now());
   const motor = () => new SimulatedAssetAdapter(new SimulatedMotor(mulberry32(1), Date.now()));
   it('refuses actions without a policy grant (e.g. raw AI output)', () => {
     const m = motor();
     const ex = new Executor(m);
     const forged = { action: action('APPLY_COMMAND', 1900), decision: { decision: 'ALLOW' }, approvedBy: 'policy' };
     expect(ex.execute(forged, 10).status).toBe('FAILED');
-    expect(m.state.setpoint).toBe(1000);
+    expect(m.motor.state.setpoint).toBe(1000);
   });
   it('refuses a grant for a REJECTed decision and prevents duplicates', () => {
     const m = motor();
@@ -128,7 +129,7 @@ describe('controlled execution', () => {
     expect(authorize(a, { ...d, decision: 'REJECT' })).toBeNull();
     const g = authorize(a, d);
     expect(ex.execute(g, 10).status).toBe('EXECUTED');
-    expect(m.state.setpoint).toBe(800);
+    expect(m.motor.state.setpoint).toBe(800);
     expect(ex.execute(authorize(a, d), 10).detail).toMatch(/Duplicate/);
   });
   it('refuses expired actions', () => {
@@ -150,6 +151,47 @@ describe('state machine and ingestion', () => {
     expect(ing.ingest(tel(), 10).ok).toBe(true);
     expect(ing.ingest(tel(), 10).ok).toBe(false); // same sequence
     expect(ing.ingest({ ...tel(), sequence_number: 5, t: 1 }, 10).ok).toBe(false); // stale
+  });
+});
+
+describe('physical Arduino adapter', () => {
+  const packet = (sequence_number: number) => ({
+    event_id: `TEL-${sequence_number}`,
+    asset_id: ASSET_ID,
+    timestamp: '2026-09-25T10:36:00.000Z',
+    sequence_number,
+    rpm: 1560,
+    rpm_pulses: 26,
+    vibration_events_per_sec: 7,
+    source_id: 'arduino-edge-01',
+    data_quality: 'valid',
+  });
+
+  it('accepts normalized packets and preserves qualitative vibration semantics', () => {
+    const adapter = new PhysicalArduinoAssetAdapter(ASSET_ID);
+    const e = new AresEngine({ adapter, pretrain: false });
+    expect(e.ingestPhysicalTelemetry(packet(1)).ok).toBe(true);
+    e.step();
+    expect(e.latest?.telemetry_profile).toBe('arduino_ir_sw420');
+    expect(e.latest?.rpm_pulses).toBe(26);
+    expect(e.latest?.vibration_events_per_sec).toBe(7);
+    expect(e.detection?.signals.some((s) => s.name === 'vibration')).toBe(false);
+    expect(e.snapshot().assetConnection.actuation_enabled).toBe(false);
+  });
+
+  it('rejects replayed physical packets and blocks actuator execution', () => {
+    const adapter = new PhysicalArduinoAssetAdapter(ASSET_ID);
+    const e = new AresEngine({ adapter, pretrain: false });
+    expect(e.ingestPhysicalTelemetry(packet(5)).ok).toBe(true);
+    expect(e.ingestPhysicalTelemetry(packet(5)).ok).toBe(false);
+
+    const a = action('REDUCE_RPM', 800);
+    const d = policyFor(a);
+    const grant = authorize(a, { ...d, decision: 'ALLOW' });
+    expect(grant).not.toBeNull();
+    const result = new Executor(adapter).execute(grant, 10);
+    expect(result.status).toBe('FAILED');
+    expect(result.detail).toMatch(/actuator control is disabled/);
   });
 });
 

@@ -12,6 +12,7 @@ import type { Telemetry } from './types';
 
 export class SimulatedAssetAdapter implements AssetAdapter {
   readonly mode = 'SIMULATION' as const;
+  readonly supportsActuation = true;
 
   constructor(public readonly motor: SimulatedMotor) {}
 
@@ -37,7 +38,7 @@ export class SimulatedAssetAdapter implements AssetAdapter {
 
   // ── Status / state ──────────────────────────────────────────────────────
   getConnectionStatus(): AssetConnectionStatus {
-    return { connected: true, mode: 'SIMULATION', detail: 'Simulated motor running in-process' };
+    return { connected: true, mode: 'SIMULATION', actuation_enabled: true, detail: 'Simulated motor running in-process' };
   }
 
   getSetpoint(): number {
@@ -89,4 +90,3 @@ export class SimulatedAssetAdapter implements AssetAdapter {
     return this.motor.truth();
   }
 }
-

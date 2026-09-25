@@ -60,9 +60,10 @@ export default function Dashboard() {
         </span>
         {snap && (
           <>
-            <span className="chip">Asset ID: <b>MOTOR-01</b></span>
+            <span className="chip">Asset ID: <b>{snap.asset.id}</b></span>
+            <span className="chip"><span className={`dot ${snap.assetConnection.connected ? 'live' : ''}`} /> Edge {snap.assetConnection.connected ? 'ONLINE' : 'OFFLINE'}</span>
             <span className="chip" style={{color: 'var(--text)', backgroundColor: '#3b82f640'}}>
-              Mode: <b>{snap.assetMode}</b>
+              Mode: <b>{snap.assetRuntimeMode === 'physical' ? 'Physical' : 'Simulated'}</b>
             </span>
           </>
         )}
@@ -111,7 +112,7 @@ export default function Dashboard() {
           </div>
 
           <div className="footer">
-            Deterministic modular orchestration · Rule-based baseline for the future multi-agent ARES architecture · Simulated motor MOTOR-01 · Mode: {snap.assetMode}
+            Deterministic modular orchestration · Policy-gated, twin-validated, auditable decisions · Asset mode: {snap.assetRuntimeMode}
           </div>
         </>
       )}

@@ -6,7 +6,9 @@ A modular monolith (PRD 15.2). One Node.js process runs the engine at 4 Hz and s
 
 ```mermaid
 flowchart TD
-  SIM[Simulated motor<br/>hidden wear, noise, spoofing] -->|telemetry| ING[Ingest<br/>schema, sequence, freshness]
+  SIM[Simulated motor<br/>hidden wear, noise, spoofing] -->|telemetry| ADAPTER[Asset adapter]
+  ARD[Arduino + Python edge bridge<br/>USB serial -> HTTP] -->|normalized telemetry| ADAPTER
+  ADAPTER --> ING[Ingest<br/>schema, sequence, freshness]
   OPS[Operator console] -->|signed command| MITM[Cyber-event simulator]
   MITM --> TRUST[Trust assessment<br/>HMAC, journal, source, sequence, freshness, remote access]
   ING --> DET[Detection<br/>rules + twin residuals + residual model]
@@ -20,6 +22,7 @@ flowchart TD
   OPGATE -->|approved| GRANT
   GRANT --> EXEC[Executor<br/>allowlist, bounds, expiry, dedupe]
   EXEC --> SIM
+  EXEC -. physical adapter is read-only .-> ARD
   EXEC --> VER[Verification<br/>observed vs predicted]
   VER -->|failed| SAFE[Fail-safe SAFE_MODE]
   VER --> LEARN[Outcome memory]
@@ -44,7 +47,7 @@ With reference speed 1200 rpm and speed factor f = (rpm / 1200)²:
 | Vibration | f · (0.12 + 0.9·wear) mm/s |
 | Current | 1.0 + 3.0·load·(rpm/1200) + 0.8·wear·load A |
 
-The simulator adds sensor noise and hidden faults. The twin uses the same equations but initialises from observed telemetry and estimates wear from vibration. When the vibration sensor is untrusted, the twin reports UNPREDICTABLE.
+The simulator adds sensor noise and hidden faults. The twin uses the same equations but initialises from observed telemetry and estimates wear from vibration. When the vibration sensor is untrusted, or the physical Arduino profile lacks thermal/current/load/amplitude channels, the twin reports UNPREDICTABLE.
 
 ## Detection
 
@@ -75,6 +78,12 @@ The most restrictive effect wins.
 ## State machine
 
 The FR-02 states and allowed transitions are in `stateMachine.ts`. Invalid transitions throw, and that is tested.
+
+## Physical mode
+
+The physical mode is selected with `ASSET_MODE=physical`. The Python bridge reads the Arduino USB serial port and posts to `/api/telemetry`; the backend never opens the serial port. The `PhysicalArduinoAssetAdapter` exposes the newest accepted packet to the same engine tick used by simulation. It reports `HARDWARE_IN_THE_LOOP` connection status and `supportsActuation: false`, so no policy-approved command reaches the motor yet.
+
+The Arduino packet contains RPM, one-second IR pulse count, and qualitative SW-420 vibration events/sec. It does not contain temperature, current, load, or calibrated vibration amplitude. Profile-aware detection skips simulator-only physics residuals, while RPM envelope checks and all existing provenance, policy, audit, and dashboard paths remain active.
 
 ## What is simulated
 

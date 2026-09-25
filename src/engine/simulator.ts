@@ -84,6 +84,7 @@ export class SimulatedMotor {
       operating_mode: this.mode,
       source_id: 'sensor-gateway-01',
       data_quality: 'valid',
+      telemetry_profile: 'simulated_motor',
     };
   }
 }

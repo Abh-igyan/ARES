@@ -75,57 +75,66 @@ export class Detector {
   }
 
   update(tel: Telemetry, trustedVibration = true): DetectionResult {
+    const hasPhysicsSignals = tel.telemetry_profile === 'simulated_motor';
     const dt = this.lastT === undefined ? 0 : Math.max(0, tel.t - this.lastT);
     this.lastT = tel.t;
 
     this.vibWindow.push(tel.vibration);
     if (this.vibWindow.length > 4) this.vibWindow.shift();
-    const vibAvg = this.vibWindow.reduce((s, v) => s + v, 0) / this.vibWindow.length;
+    const vibAvg = hasPhysicsSignals ? this.vibWindow.reduce((s, v) => s + v, 0) / this.vibWindow.length : 0;
 
-    if (trustedVibration) {
+    if (hasPhysicsSignals && trustedVibration) {
       const w = estimateWear(tel.rpm, vibAvg);
       this.wearEst = this.wearEst + 0.3 * (w - this.wearEst);
     }
 
     // Shadow twin: expected temperature given observed speed, load and estimated wear.
-    const target = steadyStateTemperature(tel.rpm, tel.load, this.wearEst);
-    if (this.shadowTemp === undefined) this.shadowTemp = tel.temperature;
-    else this.shadowTemp += (target - this.shadowTemp) * (1 - Math.exp(-dt / 12));
-    const tempResidual = tel.temperature - this.shadowTemp;
-    const currentResidual = tel.current - currentOf(tel.rpm, tel.load, this.wearEst);
+    let tempResidual = 0;
+    let currentResidual = 0;
+    if (hasPhysicsSignals) {
+      const target = steadyStateTemperature(tel.rpm, tel.load, this.wearEst);
+      if (this.shadowTemp === undefined) this.shadowTemp = tel.temperature;
+      else this.shadowTemp += (target - this.shadowTemp) * (1 - Math.exp(-dt / 12));
+      tempResidual = tel.temperature - this.shadowTemp;
+      currentResidual = tel.current - currentOf(tel.rpm, tel.load, this.wearEst);
+    }
 
-    if (this.collectTraining) this.trainingRows.push([tempResidual, currentResidual]);
+    if (hasPhysicsSignals && this.collectTraining) this.trainingRows.push([tempResidual, currentResidual]);
 
     const signals: DetectionResult['signals'] = [];
     const add = (name: string, score: number, detail: string) => {
       if (score > 0.01) signals.push({ name, score: round(score), detail });
     };
 
-    add('vibration', ramp(vibAvg, ENVELOPE.vib_warn, ENVELOPE.vib_max), `vibration ${vibAvg.toFixed(3)} mm/s (limit ${ENVELOPE.vib_max})`);
-    add('temperature', ramp(tel.temperature, ENVELOPE.temp_warn, ENVELOPE.temp_max), `temperature ${tel.temperature.toFixed(1)} °C (limit ${ENVELOPE.temp_max})`);
-    add('current', ramp(tel.current, ENVELOPE.current_warn, ENVELOPE.current_max), `current ${tel.current.toFixed(2)} A`);
+    if (hasPhysicsSignals) {
+      add('vibration', ramp(vibAvg, ENVELOPE.vib_warn, ENVELOPE.vib_max), `vibration ${vibAvg.toFixed(3)} mm/s (limit ${ENVELOPE.vib_max})`);
+      add('temperature', ramp(tel.temperature, ENVELOPE.temp_warn, ENVELOPE.temp_max), `temperature ${tel.temperature.toFixed(1)} °C (limit ${ENVELOPE.temp_max})`);
+      add('current', ramp(tel.current, ENVELOPE.current_warn, ENVELOPE.current_max), `current ${tel.current.toFixed(2)} A`);
+    }
     add('rpm_envelope', ramp(tel.rpm, ENVELOPE.rpm_max - 50, ENVELOPE.rpm_max + 50), `speed ${tel.rpm.toFixed(0)} rpm (max ${ENVELOPE.rpm_max})`);
-    add(
-      'temperature_residual',
-      ramp(Math.abs(tempResidual), DETECTION.temp_residual[0], DETECTION.temp_residual[1]),
-      `temperature deviates ${tempResidual.toFixed(1)} °C from twin expectation`,
-    );
-    add(
-      'current_residual',
-      ramp(Math.abs(currentResidual), DETECTION.current_residual[0], DETECTION.current_residual[1]),
-      `current deviates ${currentResidual.toFixed(2)} A from twin expectation`,
-    );
+    if (hasPhysicsSignals) {
+      add(
+        'temperature_residual',
+        ramp(Math.abs(tempResidual), DETECTION.temp_residual[0], DETECTION.temp_residual[1]),
+        `temperature deviates ${tempResidual.toFixed(1)} °C from twin expectation`,
+      );
+      add(
+        'current_residual',
+        ramp(Math.abs(currentResidual), DETECTION.current_residual[0], DETECTION.current_residual[1]),
+        `current deviates ${currentResidual.toFixed(2)} A from twin expectation`,
+      );
+    }
 
     const ruleScore = signals.reduce((m, s) => Math.max(m, s.score), 0);
     let mlScore = 0;
-    if (this.model.fitted) {
+    if (hasPhysicsSignals && this.model.fitted) {
       const d = this.model.distance([tempResidual, currentResidual]);
       mlScore = ramp(d, DETECTION.ml_distance[0], DETECTION.ml_distance[1]);
       add('ml_residual_model', mlScore, `statistical residual distance ${d.toFixed(1)}σ from learned normal behaviour`);
     }
 
-    const vibScore = ramp(vibAvg, ENVELOPE.vib_warn, ENVELOPE.vib_max);
-    const sensorConflict = tempResidual > DETECTION.temp_residual[0] && currentResidual > 0.2 && vibScore < 0.2;
+    const vibScore = hasPhysicsSignals ? ramp(vibAvg, ENVELOPE.vib_warn, ENVELOPE.vib_max) : 0;
+    const sensorConflict = hasPhysicsSignals && tempResidual > DETECTION.temp_residual[0] && currentResidual > 0.2 && vibScore < 0.2;
 
     const score = round(Math.max(ruleScore, mlScore));
     if (score >= DETECTION.anomaly_score) this.anomalyTicks++;

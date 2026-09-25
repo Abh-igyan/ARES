@@ -67,6 +67,8 @@ export type PipelineStage = 'SENSE' | 'REASON' | 'VALIDATE' | 'ACT' | 'VERIFY' |
 
 export type EngineMode = 'ares' | 'alert_only' | 'rules_only';
 
+export type TelemetryProfile = 'simulated_motor' | 'arduino_ir_sw420';
+
 export interface Telemetry {
   event_id: string;
   asset_id: string;
@@ -81,6 +83,12 @@ export interface Telemetry {
   operating_mode: 'AUTO' | 'LOCAL' | 'SAFE_MODE';
   source_id: string;
   data_quality: 'valid' | 'suspect' | 'invalid';
+  /** Identifies which measurements are physically available. */
+  telemetry_profile: TelemetryProfile;
+  /** Raw one-second count from the Arduino IR sensor. */
+  rpm_pulses?: number;
+  /** Raw qualitative SW-420 transition count per second. Not acceleration or RMS. */
+  vibration_events_per_sec?: number;
 }
 
 export interface Command {

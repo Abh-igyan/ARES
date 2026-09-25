@@ -33,6 +33,10 @@ export class Executor {
     const key = `${a.incident_id}|${a.action_type}|${JSON.stringify(a.parameters)}`;
     if (this.done.has(key)) return { status: 'FAILED', detail: 'Duplicate execution prevented' };
 
+    if (ACTUATING.includes(a.action_type) && !this.adapter.supportsActuation) {
+      return { status: 'FAILED', detail: 'Physical actuator control is disabled; action retained in the ARES audit only' };
+    }
+
     const target = a.parameters.target_rpm;
     if (['REDUCE_RPM', 'CLAMP_RPM', 'APPLY_COMMAND'].includes(a.action_type)) {
       if (target === undefined || !Number.isFinite(target) || target < ENVELOPE.rpm_min || target > ENVELOPE.rpm_max) {

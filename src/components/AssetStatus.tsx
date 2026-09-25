@@ -23,6 +23,7 @@ function Gauge({ value, label }: { value: number; label: string }) {
 export default function AssetStatus({ snap }: { snap: EngineSnapshot }) {
   const a = snap.asset;
   const d = snap.detection;
+  const physical = a.telemetry?.telemetry_profile === 'arduino_ir_sw420';
   return (
     <div className="panel">
       <div className="panel-title">
@@ -43,17 +44,19 @@ export default function AssetStatus({ snap }: { snap: EngineSnapshot }) {
         <dt>Remote control</dt>
         <dd className={a.remote_isolated ? 'warnc' : 'good'}>{a.remote_isolated ? 'ISOLATED' : 'enabled'}</dd>
         <dt>Vibration sensor</dt>
-        <dd className={a.vibration_sensor_trusted ? 'good' : 'bad'}>{a.vibration_sensor_trusted ? 'trusted' : 'UNTRUSTED'}</dd>
+        <dd className={physical ? 'warnc' : a.vibration_sensor_trusted ? 'good' : 'bad'}>{physical ? 'qualitative events only' : a.vibration_sensor_trusted ? 'trusted' : 'UNTRUSTED'}</dd>
         <dt>Data freshness</dt>
         <dd className={a.freshness_s > 1.5 ? 'bad' : 'good'}>{fmt(a.freshness_s * 1000)} ms</dd>
         <dt>Bearing wear est.</dt>
         <dd>{d ? d.wear_estimate.toFixed(2) : '-'}</dd>
         <dt>Residual temp / current</dt>
-        <dd>
-          {d ? `${d.residuals.temperature.toFixed(1)} °C / ${d.residuals.current.toFixed(2)} A` : '-'}
-        </dd>
+        <dd>{physical ? 'unavailable' : d ? `${d.residuals.temperature.toFixed(1)} °C / ${d.residuals.current.toFixed(2)} A` : '-'}</dd>
+        <dt>Telemetry source</dt>
+        <dd className="small">{a.telemetry?.source_id ?? '-'}</dd>
+        <dt>Sequence</dt>
+        <dd>{a.telemetry?.sequence_number ?? '-'}</dd>
         <dt>Last telemetry</dt>
-        <dd className="small">{a.telemetry ? `${a.telemetry.event_id} · ${a.telemetry.timestamp.slice(11, 23)}` : '-'}</dd>
+        <dd className="small">{a.telemetry ? `${a.telemetry.timestamp} · ${a.telemetry.event_id}` : '-'}</dd>
       </dl>
     </div>
   );

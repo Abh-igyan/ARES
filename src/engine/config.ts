@@ -1,7 +1,7 @@
 import type { ActionType, Risk } from './types';
 
 // Configuration-driven thresholds and policies (PRD 21.5).
-export const ASSET_ID = 'MOTOR-01';
+export const ASSET_ID = process.env.ASSET_ID?.trim() || 'MOTOR-01';
 export const TICK_S = 0.25;
 
 export const ENVELOPE = {

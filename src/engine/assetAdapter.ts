@@ -19,6 +19,7 @@ export type AssetConnectionMode = 'SIMULATION' | 'HARDWARE_IN_THE_LOOP';
 export interface AssetConnectionStatus {
   connected: boolean;
   mode: AssetConnectionMode;
+  actuation_enabled: boolean;
   /** Round-trip latency to the asset in ms (undefined for simulation) */
   latency_ms?: number;
   detail?: string;
@@ -47,10 +48,15 @@ export interface AssetGroundTruth {
 export interface AssetAdapter {
   /** Whether this adapter drives a simulation or real hardware */
   readonly mode: AssetConnectionMode;
+  /** Whether bounded executor commands may reach the asset. */
+  readonly supportsActuation: boolean;
 
   // ── Telemetry ───────────────────────────────────────────────────────────
   /** Read the latest telemetry packet from the asset */
-  readTelemetry(t: number): Telemetry;
+  readTelemetry(t: number): Telemetry | undefined;
+
+  /** Accept a packet from an external telemetry transport, when supported. */
+  acceptTelemetry?(raw: unknown, t: number): { ok: true; sequence_number: number } | { ok: false; reason: string };
 
   // ── Actuator commands ───────────────────────────────────────────────────
   /** Set the motor speed setpoint (bounded by VFD limits in the adapter) */
@@ -99,4 +105,3 @@ export interface AssetAdapter {
   /** Read hidden ground-truth state (NEVER used for decisions; only for evaluation metrics) */
   truth?(): AssetGroundTruth;
 }
-

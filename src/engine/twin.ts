@@ -70,6 +70,23 @@ export class DigitalTwin {
         latency_ms: 0,
       };
     }
+    if (ctx.telemetry.telemetry_profile === 'arduino_ir_sw420') {
+      const latency = now() - started;
+      this.latencies.push(latency);
+      return {
+        validation_id,
+        action_id: action.action_id,
+        result: 'UNPREDICTABLE',
+        horizon_s: TWIN.horizon_s,
+        predicted_trajectory: [],
+        predicted_final: { t: ctx.telemetry.t, rpm: ctx.telemetry.rpm, temperature: 0, vibration: 0, current: 0 },
+        steady_state_temperature: 0,
+        constraint_results: [{ name: 'physical_measurements_available', passed: false, detail: 'Arduino prototype does not provide temperature, current, load, or calibrated vibration amplitude' }],
+        risk_score: 1,
+        explanation: 'The physical telemetry contains RPM, pulse count, and qualitative vibration events only; actuator outcomes cannot be predicted by the motor twin.',
+        latency_ms: round(latency, 3),
+      };
+    }
     const target = targetFor(action, ctx.setpoint);
     const traj = rollout(ctx, target);
     const final = traj[traj.length - 1];
@@ -141,7 +158,7 @@ export class DigitalTwin {
 
   /** Highest speed (100 rpm steps) the twin predicts is safe. Used to parameterise REDUCE_RPM and CLAMP_RPM. */
   searchSafeRpm(ctx: TwinContext, upper: number, goal: 'vibration' | 'thermal'): number | undefined {
-    if (!ctx.telemetry) return undefined;
+    if (!ctx.telemetry || ctx.telemetry.telemetry_profile === 'arduino_ir_sw420') return undefined;
     const tel = ctx.telemetry;
     for (let rpm = Math.floor(upper / 100) * 100; rpm >= ENVELOPE.rpm_min; rpm -= 100) {
       const ss = steadyStateTemperature(rpm, tel.load, ctx.wearEstimate);

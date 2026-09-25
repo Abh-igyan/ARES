@@ -26,6 +26,14 @@ npm run scenario -- C # headless run of scenario C, prints full audit timeline
 npm run evaluate      # baseline comparison, 150 seeded runs, writes data/evaluation.json
 ```
 
+## Physical Arduino mode
+
+ARES can consume the existing Arduino Uno motor prototype without replacing the simulator. Set `ASSET_MODE=physical` for the Next.js process and run the separate Python bridge described in [`edge_bridge/README.md`](edge_bridge/README.md). The bridge reads the Arduino at 115200 baud, parses RPM, IR pulse count, and SW-420 vibration events/sec, then posts to `POST /api/telemetry`.
+
+Physical telemetry continues through ARES ingestion, deterministic detection and diagnosis, digital-twin validation, policy, provenance, execution gating, verification, learning, and audit. The current Arduino adapter is read-only: ARES does not send motor commands back to the Arduino. The simulator remains the default when `ASSET_MODE` is unset or `simulated`.
+
+The SW-420 value is a qualitative transition count only. It is shown as `vibration events/sec` and is never treated as acceleration, RMS, g-force, or simulator `mm/s` vibration.
+
 Optional AI explanations: create `.env.local` with `ANTHROPIC_API_KEY=...`. Without a key ARES uses a deterministic template, which is the intended offline/edge behaviour.
 
 ## What is in the demo
@@ -45,6 +53,7 @@ src/engine/      ARES core, framework-free TypeScript (portable to an edge gatew
   physics.ts       Level-2 motor model shared by simulator and twin
   simulator.ts     the "real" asset, with hidden faults and noise
   ingest.ts        schema, sequence and freshness validation
+  physicalArduinoAssetAdapter.ts  read-only HTTP-fed Arduino asset adapter
   detection.ts     rules + twin residuals + Mahalanobis residual model
   cyber.ts         HMAC-signed commands, operator journal, deterministic MITM simulator
   diagnosis.ts     evidence fusion with uncertainty and alternatives
@@ -59,9 +68,11 @@ src/engine/      ARES core, framework-free TypeScript (portable to an edge gatew
   explain.ts       read-only LLM explanation with template fallback
   baseline.ts      alert-only and rules-only comparison
 src/app/         Next.js dashboard and API routes (SSE stream at /api/stream)
+  api/telemetry/  normalized external edge telemetry ingress
 src/components/  dashboard panels
 tests/           vitest suite
 scripts/         headless scenario runner and evaluation
+edge_bridge/     Python pyserial bridge for the Arduino USB serial link
 docs/            DEMO_SCRIPT.md, architecture.md, evaluation.md
 ```
 

@@ -1,5 +1,5 @@
 import { generateCandidates } from './actions';
-import type { AssetAdapter, AssetConnectionMode } from './assetAdapter';
+import type { AssetAdapter } from './assetAdapter';
 import { AuditLog } from './audit';
 import { ACTUATING, ASSET_ID, DETECTION, ENVELOPE, POLICY, TICK_S, WORKFLOW } from './config';
 import { CommandChannel, type Tamper } from './cyber';
@@ -11,10 +11,12 @@ import { LearningMemory } from './learning';
 import { steadyStateTemperature } from './physics';
 import { authorize, evaluatePolicy } from './policy';
 import { scenarioById } from './scenarios';
+import { PhysicalArduinoAssetAdapter } from './physicalArduinoAssetAdapter';
 import { SimulatedAssetAdapter } from './simulatedAssetAdapter';
 import { SimulatedMotor } from './simulator';
 import { AssetStateMachine } from './stateMachine';
 import { DigitalTwin, type TwinContext } from './twin';
+import { getRuntimeConfig } from './runtimeConfig';
 import type {
   AssetState,
   CandidateAction,
@@ -37,6 +39,7 @@ export interface EngineOptions {
   auditFile?: string;
   pretrain?: boolean;
   stageDelayS?: number; // dashboard pacing between pipeline stages
+  adapter?: AssetAdapter;
 }
 
 interface Scheduled {
@@ -51,6 +54,7 @@ export interface SeriesPoint {
   temperature: number;
   vibration: number;
   current: number;
+  vibration_events_per_sec: number;
   score: number;
   ml: number;
 }
@@ -89,6 +93,7 @@ export class AresEngine {
   private rng: () => number;
   private cooldownUntil = 0;
   private malformedPending = false;
+  private lastSensedSequence = -Infinity;
   private lastDataQualityAudit = -10;
   private rulesOnlyCooldown = 0;
   private verifyWindow: { telemetry: Telemetry; score: number }[] = [];
@@ -118,7 +123,7 @@ export class AresEngine {
     this.mode = opts.mode ?? 'ares';
     this.rng = mulberry32(opts.seed ?? 7);
     const motor = new SimulatedMotor(this.rng, this.wallStart);
-    this.adapter = new SimulatedAssetAdapter(motor);
+    this.adapter = opts.adapter ?? new SimulatedAssetAdapter(motor);
     this.executor = new Executor(this.adapter);
     this.audit = new AuditLog(this.wallStart, opts.auditFile);
     if (opts.pretrain !== false) this.pretrain();
@@ -224,6 +229,16 @@ export class AresEngine {
     this.malformedPending = true;
   }
 
+  /** HTTP edge-ingestion boundary. The engine remains the owner of validation and audit. */
+  ingestPhysicalTelemetry(raw: unknown) {
+    const accept = this.adapter.acceptTelemetry;
+    if (!accept) return { ok: false as const, reason: 'The configured asset adapter does not accept external telemetry' };
+    const result = accept.call(this.adapter, raw, this.t);
+    if (result.ok) this.audit.append(this.t, 'TELEMETRY_INGEST', `Accepted physical telemetry sequence ${result.sequence_number}`);
+    else this.audit.append(this.t, 'DATA_QUALITY', `Physical telemetry rejected: ${result.reason}`);
+    return result;
+  }
+
   // ---------------------------------------------------------------- main loop
   step() {
     const started = now();
@@ -238,19 +253,24 @@ export class AresEngine {
 
     this.adapter.step?.(this.t, TICK_S);
 
-    // SENSE
-    if (this.malformedPending) {
+    // SENSE. Physical adapters may have no packet yet, or may repeat the most
+    // recent packet between one-second Arduino measurements.
+    const incoming = this.adapter.readTelemetry(this.t);
+    const fresh = incoming && incoming.sequence_number > this.lastSensedSequence ? incoming : undefined;
+    if (fresh) this.lastSensedSequence = fresh.sequence_number;
+    if (this.malformedPending && fresh) {
       this.malformedPending = false;
-      const bad = { ...this.adapter.readTelemetry(this.t), rpm: 'NaN', vibration: -4 };
+      const bad = { ...fresh, rpm: 'NaN', vibration: -4 };
       const r = this.ingestor.ingest(bad, this.t);
       if (!r.ok) {
         this.metrics.malformedRejected++;
         this.audit.append(this.t, 'DATA_QUALITY', `Malformed telemetry rejected without interrupting pipeline: ${r.reason}`);
       }
     }
-    const res = this.ingestor.ingest(this.adapter.readTelemetry(this.t), this.t);
-    if (res.ok) {
+    const res = fresh ? this.ingestor.ingest(fresh, this.t) : undefined;
+    if (res?.ok) {
       this.latest = res.telemetry;
+      this.vibrationTrusted = res.telemetry.telemetry_profile === 'simulated_motor';
       this.detection = this.detector.update(res.telemetry, this.vibrationTrusted);
       this.series.push({
         t: this.t,
@@ -258,12 +278,13 @@ export class AresEngine {
         temperature: round(res.telemetry.temperature, 2),
         vibration: round(res.telemetry.vibration, 3),
         current: round(res.telemetry.current, 2),
+        vibration_events_per_sec: round(res.telemetry.vibration_events_per_sec ?? 0, 0),
         score: this.detection.score,
         ml: this.detection.ml_score,
       });
       if (this.series.length > 480) this.series.shift();
       if (this.active?.phase === 'VERIFY') this.verifyWindow.push({ telemetry: res.telemetry, score: this.detection.score });
-    } else if (this.t - this.lastDataQualityAudit > 1) {
+    } else if (res && this.t - this.lastDataQualityAudit > 1) {
       this.lastDataQualityAudit = this.t;
       this.audit.append(this.t, 'DATA_QUALITY', `Telemetry rejected: ${res.reason}`);
     }
@@ -315,7 +336,8 @@ export class AresEngine {
 
   /** Baseline 2: fixed rules, fixed actions, no twin, no verification, no provenance. */
   private rulesOnlyPhysical() {
-    const tel = this.adapter.readTelemetry(this.t);
+    const tel = this.latest;
+    if (!tel) return;
     if (this.t < this.rulesOnlyCooldown) return;
     let target: number | undefined;
     let why = '';
@@ -403,6 +425,12 @@ export class AresEngine {
   }
 
   private applyUngated(rec: CommandRecord) {
+    if (!this.adapter.supportsActuation) {
+      rec.status = 'QUARANTINED';
+      this.metrics.commandsBlocked++;
+      this.audit.append(this.t, 'COMMAND_GATE', `${rec.command.command_id} retained in ARES audit; physical actuator control is disabled`);
+      return;
+    }
     this.adapter.setTargetRpm(rec.command.target_rpm);
     rec.status = 'APPLIED';
     rec.applied_rpm = rec.command.target_rpm;
@@ -765,6 +793,7 @@ export class AresEngine {
       wall: new Date(this.wallStart + this.t * 1000).toISOString(),
       scenario: this.scenario,
       assetMode: this.adapter.mode,
+      assetRuntimeMode: this.adapter.mode === 'HARDWARE_IN_THE_LOOP' ? 'physical' : 'simulated',
       assetConnection: this.adapter.getConnectionStatus(),
       asset: {
         id: ASSET_ID,
@@ -831,7 +860,9 @@ export type EngineSnapshot = ReturnType<AresEngine['snapshot']>;
 const g = globalThis as unknown as { __ares?: AresEngine };
 export function getEngine(): AresEngine {
   if (!g.__ares) {
-    g.__ares = new AresEngine({ mode: 'ares', seed: 7, auditFile: 'data/audit.jsonl' });
+    const runtime = getRuntimeConfig();
+    const adapter = runtime.assetMode === 'physical' ? new PhysicalArduinoAssetAdapter(runtime.assetId) : undefined;
+    g.__ares = new AresEngine({ mode: 'ares', seed: 7, auditFile: 'data/audit.jsonl', adapter });
     g.__ares.start();
   }
   return g.__ares;
