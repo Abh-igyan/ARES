@@ -31,7 +31,7 @@ npm run evaluate      # baseline comparison, 150 seeded runs, writes data/evalua
 
 ARES can consume the existing Arduino Uno motor prototype without replacing the simulator. Set `ASSET_MODE=physical` for the Next.js process and run the separate Python bridge described in [`edge_bridge/README.md`](edge_bridge/README.md). The bridge reads the Arduino at 115200 baud, parses RPM, IR pulse count, and SW-420 vibration events/sec, then posts to `POST /api/telemetry`.
 
-Physical telemetry continues through ARES ingestion, deterministic detection and diagnosis, digital-twin validation, policy, provenance, execution gating, verification, learning, and audit. The current Arduino adapter is read-only: ARES does not send motor commands back to the Arduino. The simulator remains the default when `ASSET_MODE` is unset or `simulated`.
+Physical telemetry continues through ARES ingestion, deterministic detection and diagnosis, digital-twin validation, policy, provenance, execution gating, verification, learning, and audit. Phase 4 adds a signed, safety-bounded actuator queue and Arduino ACK path; the simulator remains the default when `ASSET_MODE` is unset or `simulated`.
 
 The SW-420 value is a qualitative transition count only. It is shown as `vibration events/sec` and is never treated as acceleration, RMS, g-force, or simulator `mm/s` vibration.
 
@@ -54,7 +54,7 @@ src/engine/      ARES core, framework-free TypeScript (portable to an edge gatew
   physics.ts       Level-2 motor model shared by simulator and twin
   simulator.ts     the "real" asset, with hidden faults and noise
   ingest.ts        schema, sequence and freshness validation
-  physicalArduinoAssetAdapter.ts  read-only HTTP-fed Arduino asset adapter
+  physicalArduinoAssetAdapter.ts  HTTP-fed Arduino telemetry and actuator queue
   detection.ts     rules + twin residuals + Mahalanobis residual model
   cyber.ts         HMAC-signed commands, operator journal, deterministic MITM simulator
   diagnosis.ts     evidence fusion with uncertainty and alternatives
