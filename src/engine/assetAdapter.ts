@@ -60,7 +60,7 @@ export interface AssetAdapter {
 
   // ── Actuator commands ───────────────────────────────────────────────────
   /** Set the motor speed setpoint (bounded by VFD limits in the adapter) */
-  setTargetRpm(rpm: number): void;
+  setTargetRpm(rpm: number, commandId?: string): void;
 
   /** Enter safe mode: reduce to minimum RPM and isolate remote control */
   enterSafeMode(minRpm: number): void;

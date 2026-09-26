@@ -30,7 +30,7 @@ The current firmware and prototype use:
 | Vibration sensor | SW-420 DO -> D3 | CHANGE transitions, debounced, qualitative event count |
 | Serial | USB | 115200 baud, one measurement line per second |
 
-The observed baseline is approximately 1500-1680 RPM at PWM 120. The bridge does not alter the firmware or infer a calibration that the hardware does not provide.
+The observed baseline is approximately 1500-1680 RPM at PWM 120. Phase 4 adds bounded control in `hardware/arduino_motor_phase4/arduino_motor_phase4.ino`; it does not assume a universal PWM-to-RPM calibration.
 
 ## Packet contract
 
@@ -56,7 +56,7 @@ The backend converts this into the existing internal `Telemetry` contract and ma
 
 Physical packets can still drive the normal ARES state machine and RPM envelope checks. Temperature/current residuals, wear estimation from calibrated vibration, and continuous-vibration thresholds are skipped because the prototype does not measure those quantities. If a physical action reaches the twin, validation returns `UNPREDICTABLE` because the available sensors are insufficient for a thermal/mechanical forecast.
 
-The policy and audit layers remain active. The physical adapter advertises `supportsActuation: false`, so bounded motor actions are recorded as failed/read-only at the executor boundary. No remote motor-control protocol is implemented.
+The policy and audit layers remain active. The physical adapter queues only policy-approved commands, and exposes actuation only while fresh telemetry and a bridge heartbeat are present. The Python bridge validates and dispatches commands, while the Arduino applies local RPM/PWM/watchdog limits and returns ACK/NACK. Physical verification still requires subsequent RPM telemetry.
 
 ## Configuration
 
@@ -96,4 +96,4 @@ The Arduino IDE is only needed to flash the existing firmware. Runtime serial ha
 
 ## Control-source phase
 
-The separate simulated SCADA/PLC source and ARES enforcement path are documented in [`control_source_enforcement.md`](control_source_enforcement.md). This phase does not add remote motor control to the Arduino adapter. In physical mode every control intent still reaches the ARES trust, twin, policy, provenance, audit and executor boundaries, then the read-only adapter refuses actuator I/O.
+The separate simulated SCADA/PLC source and ARES enforcement path are documented in [`control_source_enforcement.md`](control_source_enforcement.md). Phase 4 adds bounded actuator dispatch without bypassing the ARES trust, twin, policy, provenance, audit, or telemetry verification boundaries.

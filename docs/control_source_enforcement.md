@@ -59,7 +59,7 @@ The dashboard labels are backed by these engine paths. `REASON` is the implement
 | Diagnose | `AresEngine.advance()` phase `DIAGNOSE` -> `diagnose()` | Consumes detection, command trust and twin context; emits a deterministic classification/evidence record. Implemented for incident workflows. Direct healthy commands do not create an incident, so they do not need a fault diagnosis. |
 | Validate | `AresEngine.advance()` phase `VALIDATE` -> `DigitalTwin.validate()` | Tests proposed actuating actions against current telemetry, wear/load and physical/twin constraints. Produces `TwinValidation`; does not authorize execution. Implemented. Physical mode correctly returns insufficient/unpredictable validation when its sensors cannot support the forecast. |
 | Approve | `AresEngine.advance()` phase `APPROVE` -> `evaluatePolicy()` -> `authorize()` | Applies deterministic policy to the already validated candidate, trust, telemetry age, isolation state and rate limits. `authorize()` mints the only executor grant. Implemented and separated from validation. |
-| Execute | `AresEngine.advance()` phase `EXECUTE` -> `executeCandidate()` -> `Executor.execute()` -> `AssetAdapter` | Checks the policy grant, allowlist, expiry, duplicate and adapter actuation capability, then applies the bounded action. Implemented. Physical Arduino mode intentionally stops at a read-only adapter guard. |
+| Execute | `AresEngine.advance()` phase `EXECUTE` -> `executeCandidate()` -> `Executor.execute()` -> `AssetAdapter` | Checks the policy grant, allowlist, expiry, duplicate and adapter actuation capability, then applies or queues the bounded action. Physical mode requires fresh telemetry plus an actuator-bridge heartbeat and waits for Arduino ACK. |
 | Verify | incident `VERIFY` or `advanceCommandVerification()` -> `verify()` | Consumes post-action telemetry and compares limits, anomaly score, twin trajectory and commanded RPM. Emits `Verification`; a missed RPM target is `EXECUTION_FAILED`. Implemented for both incident actions and direct allowed commands. |
 
 ### Findings and remaining coupling
@@ -67,7 +67,8 @@ The dashboard labels are backed by these engine paths. `REASON` is the implement
 - Twin validation and policy approval are now separate engine phases and audit events.
 - Directly allowed commands now receive a command-level verification window.
 - Detection/diagnosis are incident-oriented. A normal external setpoint is intentionally handled by enforcement without manufacturing a fault incident.
-- The simulator has a true actuator and ground truth. The Arduino adapter remains read-only, so a complete physical actuation/verification demonstration requires a separately reviewed actuator protocol and hardware safety interlocks.
+- The simulator has a true actuator and ground truth. Physical mode now has a bounded actuator protocol, but sustained hardware use still requires bench validation of motor current, L298N temperature, mechanical RPM, and emergency-stop behavior.
+- The current Arduino sensor profile can make the twin result `UNPREDICTABLE`; existing policy may therefore require approval before a physical command is dispatched. Phase 4 does not weaken that rule.
 
 ## Test coverage
 

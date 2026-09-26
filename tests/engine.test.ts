@@ -195,6 +195,19 @@ describe('physical Arduino adapter', () => {
     expect(result.status).toBe('FAILED');
     expect(result.detail).toMatch(/actuator control is disabled/);
   });
+
+  it('requires an actuator heartbeat, queues bounded commands, and accepts an Arduino ACK', () => {
+    const adapter = new PhysicalArduinoAssetAdapter(ASSET_ID);
+    const e = new AresEngine({ adapter, pretrain: false });
+    expect(e.ingestPhysicalTelemetry(packet(1)).ok).toBe(true);
+    expect(adapter.supportsActuation).toBe(false);
+    adapter.markActuatorBridgeHeartbeat();
+    expect(adapter.supportsActuation).toBe(true);
+    adapter.setTargetRpm(1200, 'CMD-PHYSICAL');
+    const command = adapter.nextActuatorCommand();
+    expect(command?.target_rpm).toBe(1200);
+    expect(e.acceptActuatorAck({ protocol_version: 1, type: 'ACK', command_id: 'CMD-PHYSICAL', asset_id: ASSET_ID, sequence: command?.sequence, status: 'ACCEPTED', target_rpm: 1200, pwm: 120, timestamp: new Date().toISOString() }).ok).toBe(true);
+  });
 });
 
 describe('end-to-end scenarios', () => {

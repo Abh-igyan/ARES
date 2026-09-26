@@ -110,7 +110,7 @@ export interface CommandRecord {
   command: Command;
   issued?: { target_rpm: number; source: string }; // what the operator console journaled
   trust: TrustAssessment;
-  status: 'PENDING' | 'APPLIED' | 'REJECTED' | 'QUARANTINED' | 'CLAMPED';
+  status: 'PENDING' | 'DISPATCHED' | 'APPLIED' | 'REJECTED' | 'QUARANTINED' | 'CLAMPED';
   applied_rpm?: number;
   ground_truth_unsafe: boolean;
   enforcement_decision?: EnforcementDecision;
@@ -194,7 +194,7 @@ export interface EvaluatedCandidate {
   action: CandidateAction;
   twin?: TwinValidation;
   policy: PolicyDecision;
-  execution?: { status: 'EXECUTED' | 'FAILED' | 'SKIPPED'; detail: string; t: number };
+  execution?: { status: 'EXECUTED' | 'QUEUED' | 'FAILED' | 'SKIPPED'; detail: string; t: number };
   operator?: { decision: 'approved' | 'rejected' | 'expired'; t: number };
 }
 

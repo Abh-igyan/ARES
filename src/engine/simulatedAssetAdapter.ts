@@ -22,7 +22,7 @@ export class SimulatedAssetAdapter implements AssetAdapter {
   }
 
   // ── Actuator commands ───────────────────────────────────────────────────
-  setTargetRpm(rpm: number): void {
+  setTargetRpm(rpm: number, _commandId?: string): void {
     this.motor.setSetpoint(rpm);
   }
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AssetAdapter, AssetConnectionStatus } from './assetAdapter';
 import type { Telemetry } from './types';
+import { signActuatorCommand, type ActuatorAck, type ActuatorCommand } from './actuatorProtocol';
 
 const PhysicalPacketSchema = z.object({
   event_id: z.string().min(1),
@@ -17,18 +18,23 @@ const PhysicalPacketSchema = z.object({
 export type PhysicalTelemetryPacket = z.input<typeof PhysicalPacketSchema>;
 
 /**
- * Read-only mailbox for normalized Arduino telemetry.
- * Serial handling belongs in edge_bridge; this adapter only exposes the latest
- * accepted packet to the ARES engine and deliberately does not control hardware.
+ * Mailbox for normalized Arduino telemetry and bounded actuator commands.
+ * Serial handling belongs in edge_bridge; this adapter never opens a COM port.
  */
 export class PhysicalArduinoAssetAdapter implements AssetAdapter {
   readonly mode = 'HARDWARE_IN_THE_LOOP' as const;
-  readonly supportsActuation = false;
+  get supportsActuation() {
+    return this.getConnectionStatus().actuation_enabled;
+  }
 
   private latest?: Telemetry;
   private lastReceivedAt?: number;
   private remoteIsolated = false;
   private operatingMode: 'AUTO' | 'LOCAL' | 'SAFE_MODE' = 'LOCAL';
+  private actuatorSequence = 0;
+  private pendingCommands: ActuatorCommand[] = [];
+  private acknowledged = new Map<string, ActuatorAck>();
+  private lastActuatorHeartbeatAt?: number;
 
   constructor(private readonly assetId: string) {}
 
@@ -72,27 +78,60 @@ export class PhysicalArduinoAssetAdapter implements AssetAdapter {
     return this.latest;
   }
 
-  setTargetRpm(_rpm: number): void {
-    throw new Error('Physical Arduino adapter is read-only; remote motor control is disabled');
+  setTargetRpm(rpm: number, commandId = `ACT-${Date.now()}`): void {
+    const issuedAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 3000).toISOString();
+    const unsigned = {
+      protocol_version: 1 as const,
+      command: 'SET_RPM' as const,
+      command_id: commandId,
+      asset_id: this.assetId,
+      sequence: ++this.actuatorSequence,
+      target_rpm: rpm,
+      issued_at: issuedAt,
+      expires_at: expiresAt,
+      watchdog_ms: 3000,
+    };
+    this.pendingCommands.push({ ...unsigned, signature: signActuatorCommand(unsigned) });
   }
 
-  enterSafeMode(_minRpm: number): void {
-    throw new Error('Physical Arduino adapter is read-only; remote motor control is disabled');
+  enterSafeMode(minRpm: number): void {
+    this.setTargetRpm(minRpm, `SAFE-${Date.now()}`);
+    this.operatingMode = 'SAFE_MODE';
+    this.remoteIsolated = true;
   }
 
   stop(): void {
-    throw new Error('Physical Arduino adapter is read-only; remote motor control is disabled');
+    this.setTargetRpm(0, `SAFE-${Date.now()}`);
+  }
+
+  nextActuatorCommand() {
+    return this.pendingCommands.find((item) => !this.acknowledged.has(item.command_id));
+  }
+
+  acceptActuatorAck(raw: unknown) {
+    const ack = raw as Partial<ActuatorAck>;
+    if (ack.protocol_version !== 1 || !ack.command_id || ack.asset_id !== this.assetId || (ack.type !== 'ACK' && ack.type !== 'NACK')) return { ok: false as const, reason: 'invalid actuator ACK' };
+    const command = this.pendingCommands.find((item) => item.command_id === ack.command_id && item.sequence === ack.sequence);
+    if (!command) return { ok: false as const, reason: 'unknown actuator command or sequence' };
+    this.acknowledged.set(command.command_id, ack as ActuatorAck);
+    return { ok: true as const, ack: ack as ActuatorAck };
+  }
+
+  markActuatorBridgeHeartbeat() {
+    this.lastActuatorHeartbeatAt = Date.now();
   }
 
   getConnectionStatus(): AssetConnectionStatus {
     const age = this.lastReceivedAt === undefined ? undefined : Date.now() - this.lastReceivedAt;
     const connected = age !== undefined && age <= 3000;
+    const actuatorReady = connected && this.lastActuatorHeartbeatAt !== undefined && Date.now() - this.lastActuatorHeartbeatAt <= 3000;
     return {
       connected,
       mode: this.mode,
-      actuation_enabled: false,
+      actuation_enabled: actuatorReady,
       latency_ms: age,
-      detail: connected ? 'Arduino edge bridge telemetry is fresh' : this.latest ? 'Arduino edge bridge telemetry is stale' : 'Awaiting Arduino edge bridge telemetry',
+      detail: connected ? 'Arduino edge bridge telemetry and actuator bridge are fresh' : this.latest ? 'Arduino edge bridge telemetry is stale; actuator dispatch disabled' : 'Awaiting Arduino edge bridge telemetry',
     };
   }
 

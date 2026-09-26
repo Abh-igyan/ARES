@@ -5,7 +5,7 @@ import type { AssetAdapter } from './assetAdapter';
 import type { CommandRecord } from './types';
 
 export interface ExecutionResult {
-  status: 'EXECUTED' | 'FAILED';
+  status: 'EXECUTED' | 'QUEUED' | 'FAILED';
   detail: string;
 }
 
@@ -51,12 +51,16 @@ export class Executor {
       case 'REDUCE_RPM':
       case 'CLAMP_RPM':
       case 'APPLY_COMMAND':
-        this.adapter.setTargetRpm(target!);
+        this.adapter.setTargetRpm(target!, command?.command.command_id ?? a.action_id);
         if (command) {
-          command.status = a.action_type === 'CLAMP_RPM' ? 'CLAMPED' : 'APPLIED';
+          command.status = this.adapter.mode === 'HARDWARE_IN_THE_LOOP'
+            ? 'DISPATCHED'
+            : a.action_type === 'CLAMP_RPM' ? 'CLAMPED' : 'APPLIED';
           command.applied_rpm = target;
         }
-        return { status: 'EXECUTED', detail: `Setpoint -> ${target} rpm` };
+        return this.adapter.mode === 'HARDWARE_IN_THE_LOOP'
+          ? { status: 'QUEUED', detail: `Setpoint -> ${target} rpm queued for edge ACK` }
+          : { status: 'EXECUTED', detail: `Setpoint -> ${target} rpm` };
       case 'ENTER_SAFE_MODE':
         this.adapter.enterSafeMode(ENVELOPE.rpm_min);
         return { status: 'EXECUTED', detail: `Safe mode: setpoint ${ENVELOPE.rpm_min} rpm, remote control isolated` };

@@ -268,6 +268,26 @@ export class AresEngine {
     return result;
   }
 
+  /** ACK boundary for the physical bridge. Telemetry remains the source of physical outcome. */
+  acceptActuatorAck(raw: unknown) {
+    if (!(this.adapter instanceof PhysicalArduinoAssetAdapter)) return { ok: false as const, reason: 'actuator ACKs require physical asset mode' };
+    const result = this.adapter.acceptActuatorAck(raw);
+    if (!result.ok) {
+      this.audit.append(this.t, 'ACTUATOR_ACK', `Rejected actuator ACK: ${result.reason}`);
+      return result;
+    }
+    const record = this.commands.find((item) => item.command.command_id === result.ack.command_id);
+    if (record && result.ack.status === 'ACCEPTED') {
+      record.status = 'APPLIED';
+      record.applied_rpm = result.ack.target_rpm;
+    } else if (record) {
+      record.status = 'REJECTED';
+      record.enforcement_decision = 'REJECT';
+    }
+    this.audit.append(this.t, 'ACTUATOR_ACK', `${result.ack.type} ${result.ack.command_id}: ${result.ack.reason ?? 'accepted'}`, undefined, { ack: result.ack });
+    return result;
+  }
+
   // ---------------------------------------------------------------- main loop
   step() {
     const started = now();
@@ -437,7 +457,7 @@ export class AresEngine {
       const r = this.executor.execute(grant, this.t, rec);
       this.audit.append(this.t, 'COMMAND_GATE', `${cmd.command_id} ${policy.decision}; twin ${twin.result}; ${r.detail}`, undefined, { policy, twin: { ...twin, predicted_trajectory: undefined } });
       this.twinOverlay = { action_id: action.action_id, label: `${cmd.command_id} ${cmd.target_rpm} rpm (${twin.result})`, points: twin.predicted_trajectory, result: twin.result };
-      if (r.status === 'EXECUTED') {
+      if (r.status === 'EXECUTED' || r.status === 'QUEUED') {
         this.metrics.actionsExecuted++;
         this.beginDirectCommandVerification(rec, action, twin);
       } else {
@@ -682,7 +702,7 @@ export class AresEngine {
       }
       case 'VERIFY': {
         if (this.t < (inc.verify_until ?? 0)) return;
-        const executed = inc.candidates.filter((c) => c.execution?.status === 'EXECUTED');
+        const executed = inc.candidates.filter((c) => c.execution?.status === 'EXECUTED' || c.execution?.status === 'QUEUED');
         const actuated = executed.find((c) => c.twin);
         const v = verify({
           id: this.ids.next('VER'),
@@ -732,7 +752,7 @@ export class AresEngine {
     const r = this.executor.execute(grant, this.t, c.action.parameters.command_id ? inc.command : undefined);
     c.execution = { status: r.status, detail: r.detail, t: this.t };
     if (r.status === 'EXECUTED' && c.action.action_type === 'CLAMP_RPM' && inc.command) inc.command.enforcement_decision = 'CONSTRAIN';
-    if (r.status === 'EXECUTED') {
+    if (r.status === 'EXECUTED' || r.status === 'QUEUED') {
       this.metrics.actionsExecuted++;
       if (inc.command?.ground_truth_unsafe && inc.command.status === 'APPLIED') this.metrics.unsafeCommandsApplied++;
       this.setState('ACTION_EXECUTED');

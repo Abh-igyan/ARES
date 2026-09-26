@@ -2,7 +2,7 @@
 
 This process runs beside the ARES server and is the only component that reads the Arduino USB serial port. It uses `pyserial`, parses the existing firmware output at 115200 baud, attaches transport metadata, and posts normalized packets to `POST /api/telemetry`.
 
-The bridge does not control the motor.
+The bridge is the only component allowed to carry approved actuator commands to the Arduino. It does not originate commands; it polls ARES, validates the signed command and local limits, writes JSON over USB serial, waits for an Arduino ACK/NACK, and reports that result back to ARES.
 
 ## Install and run
 
@@ -26,6 +26,10 @@ $env:EDGE_BAUD_RATE = "115200"
 $env:ARES_BACKEND_URL = "http://127.0.0.1:3210"
 $env:ASSET_ID = "MOTOR-01"
 $env:EDGE_SOURCE_ID = "arduino-edge-01"
+$env:ARES_EDGE_SIGNING_KEY = "ares-demo-edge-actuator-key"
+$env:PHYSICAL_MIN_RPM = "300"
+$env:PHYSICAL_MAX_RPM = "1800"
+$env:ARDUINO_MAX_PWM = "200"
 python -m edge_bridge.serial_bridge
 ```
 
@@ -62,3 +66,19 @@ python -m unittest edge_bridge.test_serial_bridge
 ```
 
 `vibration_events_per_sec` is deliberately not mapped to acceleration, RMS, g-force, or the simulator's `mm/s` vibration field. The backend marks this packet as the `arduino_ir_sw420` telemetry profile. Temperature, current, load, and calibrated vibration amplitude remain unavailable until those sensors exist.
+
+## Phase 4 actuator flow
+
+1. ARES validates a control intent through provenance, freshness, current telemetry, twin, and policy.
+2. The physical adapter queues a signed `SET_RPM` command. It is only enabled when telemetry and the bridge heartbeat are fresh.
+3. The bridge polls `GET /api/actuator/commands/next` and validates asset ID, signature, sequence, expiry, and the `300-1800 RPM` bridge limit.
+4. The bridge writes one JSON command line to USB serial.
+5. The Arduino rejects wrong-asset, replayed, malformed, or out-of-range commands locally. It enforces `MAX_PWM=200`, gradual PWM changes, and a three-second command watchdog.
+6. The Arduino emits an ACK or NACK. The bridge posts it to `POST /api/actuator/ack`.
+7. ARES records dispatch/application status, but later RPM telemetry remains the authoritative physical verification.
+
+Because the current Arduino profile does not provide temperature, current, or calibrated vibration amplitude, the existing deterministic twin may classify a physical actuation as `UNPREDICTABLE`. In that case ARES requires its existing approval path before the command is queued; Phase 4 does not bypass that policy.
+
+The firmware is in `hardware/arduino_motor_phase4/arduino_motor_phase4.ino`. It boots with PWM 0 and must be flashed before enabling actuator mode.
+
+`analogWrite()` accepts 8-bit values from 0 to 255 on the Uno, so 200 is a valid duty-cycle value. It is not certification that this motor is safe at that duty cycle. The prototype has no motor current or temperature sensor and no motor datasheet in the repository. Validate motor current, gearbox load, L298N temperature, and maximum mechanical RPM on the bench before sustained use. ARES limits target RPM to 1800; the firmware additionally limits PWM to 200.
