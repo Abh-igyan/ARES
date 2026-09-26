@@ -13,6 +13,8 @@ import { AssetStateMachine, InvalidTransitionError } from '../src/engine/stateMa
 import { DigitalTwin } from '../src/engine/twin';
 import type { ActionType, CandidateAction, Telemetry } from '../src/engine/types';
 import { mulberry32 } from '../src/engine/util';
+import { ScadaSimulator } from '../src/control_source/scadaSimulator';
+import { createSignedControlIntent } from '../src/control_source/protocol';
 
 const tel = (rpm = 1000): Telemetry => {
   const s = equilibrium(rpm);
@@ -236,6 +238,87 @@ describe('end-to-end scenarios', () => {
     expect(e.incidents[0].diagnosis?.classification).toBe('UNSAFE_SETPOINT_REQUEST');
     expect(e.asset.state.setpoint).toBe(1700);
     expect(e.adapter.getSetpoint()).toBe(1700);
+    expect(e.commands[0].enforcement_decision).toBe('CONSTRAIN');
     expect(e.metrics.maxTrueTemperature).toBeLessThan(85);
+  });
+});
+
+describe('control-source simulation and ARES enforcement', () => {
+  const ready = () => {
+    const engine = new AresEngine({ seed: 9, pretrain: false });
+    for (let i = 0; i < 8; i++) engine.step();
+    return engine;
+  };
+
+  it('allows a legitimate SCADA SET_RPM, executes it, and verifies observed RPM', () => {
+    const engine = ready();
+    const intent = new ScadaSimulator({ targetRpm: 1200 }).nextIntent();
+    const result = engine.submitControlIntent(intent);
+    expect(result.decision).toBe('ALLOW');
+    for (let i = 0; i < 32; i++) engine.step();
+    const command = engine.commands.find((item) => item.command.command_id === intent.intent_id);
+    expect(command?.status).toBe('APPLIED');
+    expect(command?.verification?.outcome).toBe('STABILIZED');
+  });
+
+  it('rejects an unauthorized control source', () => {
+    const engine = ready();
+    const intent = new ScadaSimulator({ sourceId: 'compromised_gateway', targetRpm: 1200 }).nextIntent();
+    const result = engine.submitControlIntent(intent);
+    expect(result.decision).toBe('REJECT');
+    expect(engine.commands.at(-1)?.status).toBe('QUARANTINED');
+    expect(engine.adapter.getSetpoint()).toBe(1000);
+  });
+
+  it('rejects an out-of-range control intent before actuation', () => {
+    const engine = ready();
+    const intent = new ScadaSimulator({ targetRpm: 2500 }).nextIntent();
+    const result = engine.submitControlIntent(intent);
+    expect(result.decision).toBe('REJECT');
+    expect(engine.adapter.getSetpoint()).toBe(1000);
+  });
+
+  it('rejects replayed and stale control intents', () => {
+    const engine = ready();
+    const source = new ScadaSimulator({ targetRpm: 1200 });
+    const first = source.nextIntent();
+    expect(engine.submitControlIntent(first).decision).toBe('ALLOW');
+    expect(engine.submitControlIntent(first).decision).toBe('REJECT');
+    const staleBase = {
+      intent_id: 'SCADA-STALE', asset_id: ASSET_ID, intent_type: 'SET_RPM' as const,
+      target_rpm: 1200, source: 'scada_plc_simulator', channel: 'remote' as const,
+      sequence: 2000, timestamp: '2020-01-01T00:00:00.000Z',
+    };
+    expect(engine.submitControlIntent(createSignedControlIntent(staleBase)).decision).toBe('REJECT');
+  });
+
+  it('rejects an intent that passes authentication but fails digital-twin safety validation', () => {
+    const engine = ready();
+    const intent = new ScadaSimulator({ targetRpm: 1900 }).nextIntent();
+    const result = engine.submitControlIntent(intent);
+    expect(result.decision).toBe('REJECT');
+    expect(engine.adapter.getSetpoint()).toBe(1000);
+  });
+
+  it('fails verification when execution succeeds but telemetry misses the requested RPM', () => {
+    class StuckAdapter extends SimulatedAssetAdapter {
+      override setTargetRpm(_rpm: number): void {
+        // Accepted at the actuator boundary, but the simulated plant remains at nominal speed.
+      }
+    }
+    const engine = new AresEngine({ adapter: new StuckAdapter(new SimulatedMotor(mulberry32(4), Date.now())), pretrain: false });
+    for (let i = 0; i < 8; i++) engine.step();
+    const result = engine.submitControlIntent(new ScadaSimulator({ targetRpm: 1200 }).nextIntent());
+    expect(result.decision).toBe('ALLOW');
+    for (let i = 0; i < 32; i++) engine.step();
+    expect(engine.commands.at(-1)?.verification?.outcome).toBe('EXECUTION_FAILED');
+  });
+
+  it('blocks a compromised source attempting an unsafe signed command', () => {
+    const engine = ready();
+    const intent = new ScadaSimulator({ compromised: 'tampered_signature', targetRpm: 1200 }).nextIntent();
+    const result = engine.submitControlIntent(intent);
+    expect(result.decision).toBe('REJECT');
+    expect(engine.adapter.getSetpoint()).toBe(1000);
   });
 });

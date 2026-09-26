@@ -24,6 +24,15 @@ export async function POST(req: Request) {
         return json({ ok: false, error: (e as Error).message }, 400);
       }
     }
+    case 'control_intent': {
+      if (!body.intent || typeof body.intent !== 'object') return json({ ok: false, error: 'intent object is required' }, 400);
+      try {
+        const result = engine.submitControlIntent(body.intent as never);
+        return json(result, result.ok ? 200 : 400);
+      } catch (error) {
+        return json({ ok: false, error: error instanceof Error ? error.message : 'invalid control intent' }, 400);
+      }
+    }
     case 'approve':
     case 'reject':
       return json(engine.operatorDecision(String(body.incidentId), body.action));

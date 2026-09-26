@@ -63,7 +63,7 @@ export type VerificationOutcome =
   | 'EXECUTION_FAILED'
   | 'INSUFFICIENT_DATA';
 
-export type PipelineStage = 'SENSE' | 'REASON' | 'VALIDATE' | 'ACT' | 'VERIFY' | 'LEARN';
+export type PipelineStage = 'SENSE' | 'REASON' | 'VALIDATE' | 'APPROVE' | 'ACT' | 'VERIFY' | 'LEARN';
 
 export type EngineMode = 'ares' | 'alert_only' | 'rules_only';
 
@@ -100,7 +100,11 @@ export interface Command {
   signature: string;
   sequence: number;
   t: number;
+  timestamp?: string;
+  intent_type?: 'SET_RPM';
 }
+
+export type EnforcementDecision = 'ALLOW' | 'REJECT' | 'CONSTRAIN' | 'SAFE_STATE' | 'PENDING_APPROVAL';
 
 export interface CommandRecord {
   command: Command;
@@ -109,6 +113,8 @@ export interface CommandRecord {
   status: 'PENDING' | 'APPLIED' | 'REJECTED' | 'QUARANTINED' | 'CLAMPED';
   applied_rpm?: number;
   ground_truth_unsafe: boolean;
+  enforcement_decision?: EnforcementDecision;
+  verification?: Verification;
 }
 
 export interface TrustAssessment {
@@ -225,7 +231,7 @@ export interface Incident {
   verification?: Verification;
   timeline: TimelineEntry[];
   stage: PipelineStage;
-  phase: 'DIAGNOSE' | 'PLAN' | 'VALIDATE' | 'EXECUTE' | 'AWAIT' | 'VERIFY' | 'LEARN' | 'DONE';
+  phase: 'DIAGNOSE' | 'PLAN' | 'VALIDATE' | 'APPROVE' | 'EXECUTE' | 'AWAIT' | 'VERIFY' | 'LEARN' | 'DONE';
   next_at: number;
   verify_until?: number;
   decision_latency_ms?: number;

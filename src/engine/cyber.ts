@@ -1,8 +1,21 @@
 import { createHmac } from 'node:crypto';
 import { ASSET_ID, AUTHORIZED_SOURCES, ENVELOPE, SIGNING_KEY } from './config';
 import type { Command, TrustAssessment } from './types';
+import { signControlIntent, type ControlIntent } from '../control_source/protocol';
 
-export function sign(c: Pick<Command, 'command_id' | 'target_rpm' | 'source' | 'sequence'>): string {
+export function sign(c: Pick<Command, 'command_id' | 'asset_id' | 'target_rpm' | 'source' | 'sequence'> & Partial<Pick<Command, 'timestamp' | 'intent_type'>>): string {
+  if (c.timestamp && c.intent_type) {
+    return signControlIntent({
+      intent_id: c.command_id,
+      asset_id: c.asset_id,
+      intent_type: c.intent_type,
+      target_rpm: c.target_rpm,
+      source: c.source,
+      channel: 'remote',
+      sequence: c.sequence,
+      timestamp: c.timestamp,
+    });
+  }
   return createHmac('sha256', SIGNING_KEY).update(`${c.command_id}|${c.target_rpm}|${c.source}|${c.sequence}`).digest('hex').slice(0, 16);
 }
 
@@ -18,7 +31,7 @@ export interface Tamper {
 export class CommandChannel {
   journal = new Map<string, { target_rpm: number; source: string }>();
   private seq = 500;
-  private lastSeenSeq = 0;
+  private lastSeenSeq = new Map<string, number>();
   private counter = 0;
 
   issue(target_rpm: number, source: string, t: number, tamper?: Tamper): { sent: Command; received: Command } {
@@ -33,6 +46,8 @@ export class CommandChannel {
       channel: source === 'local_hmi' ? ('local' as const) : ('remote' as const),
       sequence: this.seq,
       t,
+      timestamp: new Date().toISOString(),
+      intent_type: 'SET_RPM' as const,
     };
     const sent: Command = { ...base, signature: sign(base) };
     // Operator console journals every issued command out-of-band.
@@ -43,7 +58,23 @@ export class CommandChannel {
     return { sent, received };
   }
 
-  assess(cmd: Command, nowT: number, remoteIsolated: boolean): TrustAssessment {
+  acceptExternal(intent: ControlIntent, nowT: number, remoteIsolated: boolean): { command: Command; trust: TrustAssessment } {
+    const command: Command = {
+      command_id: intent.intent_id,
+      asset_id: intent.asset_id,
+      target_rpm: intent.target_rpm,
+      source: intent.source,
+      channel: intent.channel,
+      signature: intent.signature,
+      sequence: intent.sequence,
+      t: nowT,
+      timestamp: intent.timestamp,
+      intent_type: intent.intent_type,
+    };
+    return { command, trust: this.assess(command, nowT, remoteIsolated, true) };
+  }
+
+  assess(cmd: Command, nowT: number, remoteIsolated: boolean, external = false): TrustAssessment {
     const checks: TrustAssessment['checks'] = [];
     const journaled = this.journal.get(cmd.command_id);
 
@@ -58,29 +89,37 @@ export class CommandChannel {
       passed: sigOk,
       detail: sigOk ? 'HMAC signature valid' : 'HMAC signature does not match payload (modified in transit)',
     });
-    const journalOk = !!journaled && journaled.target_rpm === cmd.target_rpm && journaled.source === cmd.source;
+    const journalOk = external
+      ? !!cmd.timestamp && !!cmd.intent_type && sigOk
+      : !!journaled && journaled.target_rpm === cmd.target_rpm && journaled.source === cmd.source;
     checks.push({
       name: 'provenance_journal',
       passed: journalOk,
-      detail: journaled
+      detail: external
+        ? journalOk
+          ? 'external control-source attestation is valid'
+          : 'external control-source attestation is missing or invalid'
+        : journaled
         ? journalOk
           ? 'matches operator console journal'
           : `operator console journaled ${journaled.target_rpm} rpm from ${journaled.source}, received ${cmd.target_rpm} rpm from ${cmd.source}`
         : 'command id not found in operator journal',
     });
-    const seqOk = cmd.sequence > this.lastSeenSeq;
+    const lastSeen = this.lastSeenSeq.get(cmd.source) ?? 0;
+    const seqOk = cmd.sequence > lastSeen;
     checks.push({ name: 'sequence', passed: seqOk, detail: seqOk ? `sequence ${cmd.sequence} is fresh` : `sequence ${cmd.sequence} replayed` });
-    const fresh = nowT - cmd.t <= 2;
+    const ageS = cmd.timestamp ? (Date.now() - Date.parse(cmd.timestamp)) / 1000 : nowT - cmd.t;
+    const fresh = Number.isFinite(ageS) && ageS >= -2 && ageS <= 2;
     checks.push({ name: 'timestamp_freshness', passed: fresh, detail: fresh ? 'timestamp fresh' : `command is ${(nowT - cmd.t).toFixed(1)} s old` });
     const remoteOk = !(remoteIsolated && cmd.channel === 'remote');
     checks.push({ name: 'remote_access', passed: remoteOk, detail: remoteOk ? 'channel permitted' : 'remote control is isolated' });
 
     const inEnvelope = cmd.target_rpm >= ENVELOPE.rpm_min && cmd.target_rpm <= ENVELOPE.rpm_max;
-    const priority = ['message_integrity', 'provenance_journal', 'source_identity', 'sequence', 'timestamp_freshness', 'remote_access'];
+    checks.push({ name: 'operating_envelope', passed: inEnvelope, detail: inEnvelope ? 'requested rpm is inside operating envelope' : `requested ${cmd.target_rpm} rpm is outside operating envelope ${ENVELOPE.rpm_min}-${ENVELOPE.rpm_max}` });
+    const priority = ['message_integrity', 'provenance_journal', 'source_identity', 'sequence', 'timestamp_freshness', 'operating_envelope', 'remote_access'];
     checks.sort((a, b) => priority.indexOf(a.name) - priority.indexOf(b.name));
     const flags = checks.filter((c) => !c.passed).map((c) => c.detail);
-    if (!inEnvelope) flags.push(`requested ${cmd.target_rpm} rpm is outside operating envelope ${ENVELOPE.rpm_min}-${ENVELOPE.rpm_max}`);
-    if (seqOk) this.lastSeenSeq = cmd.sequence;
+    if (seqOk) this.lastSeenSeq.set(cmd.source, cmd.sequence);
 
     const passed = checks.filter((c) => c.passed).length;
     return {

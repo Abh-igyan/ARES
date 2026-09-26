@@ -21,7 +21,8 @@ Other commands:
 
 ```bash
 npm run dev           # dev server on :3210
-npm test              # 22 unit + end-to-end scenario tests
+npm test              # unit + end-to-end scenario tests
+npm run control-source # separate simulated SCADA/PLC SET_RPM source
 npm run scenario -- C # headless run of scenario C, prints full audit timeline
 npm run evaluate      # baseline comparison, 150 seeded runs, writes data/evaluation.json
 ```
@@ -76,4 +77,4 @@ edge_bridge/     Python pyserial bridge for the Arduino USB serial link
 docs/            DEMO_SCRIPT.md, architecture.md, evaluation.md
 ```
 
-See `docs/DEMO_SCRIPT.md` before presenting.
+See `docs/DEMO_SCRIPT.md` before presenting. See [`docs/control_source_enforcement.md`](docs/control_source_enforcement.md) for the control-source contract and six-stage audit.

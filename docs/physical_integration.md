@@ -93,3 +93,7 @@ With the backend and bridge running, the dashboard should show:
 - Latest timestamp and sequence number
 
 The Arduino IDE is only needed to flash the existing firmware. Runtime serial handling is Python.
+
+## Control-source phase
+
+The separate simulated SCADA/PLC source and ARES enforcement path are documented in [`control_source_enforcement.md`](control_source_enforcement.md). This phase does not add remote motor control to the Arduino adapter. In physical mode every control intent still reaches the ARES trust, twin, policy, provenance, audit and executor boundaries, then the read-only adapter refuses actuator I/O.

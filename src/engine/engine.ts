@@ -31,6 +31,7 @@ import type {
 } from './types';
 import { IdGen, mulberry32, now, percentile, round } from './util';
 import { verify } from './verification';
+import type { ControlIntent } from '../control_source/protocol';
 
 export interface EngineOptions {
   mode?: EngineMode;
@@ -97,6 +98,7 @@ export class AresEngine {
   private lastDataQualityAudit = -10;
   private rulesOnlyCooldown = 0;
   private verifyWindow: { telemetry: Telemetry; score: number }[] = [];
+  private pendingCommandVerification?: { record: CommandRecord; targetRpm?: number; startedT: number; until: number; preScore: number; twinTrajectory?: TwinPoint[]; window: { telemetry: Telemetry; score: number }[] };
   private timer?: ReturnType<typeof setInterval>;
   private tickMs: number[] = [];
   private decisionMs: number[] = [];
@@ -212,6 +214,33 @@ export class AresEngine {
     return rec;
   }
 
+  /** External control-source boundary. The source cannot access ARES internals or the actuator. */
+  submitControlIntent(intent: ControlIntent) {
+    if (!intent || typeof intent !== 'object' || intent.intent_type !== 'SET_RPM' || !intent.intent_id || !intent.asset_id || !intent.source || !intent.timestamp || !Number.isFinite(intent.target_rpm) || !Number.isFinite(intent.sequence) || !intent.signature) {
+      throw new Error('invalid SET_RPM control intent');
+    }
+    const accepted = this.channel.acceptExternal(intent, this.t, this.adapter.isRemoteIsolated());
+    if (accepted.command.asset_id !== ASSET_ID) {
+      accepted.trust.trusted = false;
+      accepted.trust.flags.push(`intent targets ${accepted.command.asset_id}, expected ${ASSET_ID}`);
+      const check = accepted.trust.checks.find((item) => item.name === 'asset_identity');
+      if (check) check.passed = false;
+      else accepted.trust.checks.push({ name: 'asset_identity', passed: false, detail: `intent targets ${accepted.command.asset_id}, expected ${ASSET_ID}` });
+    }
+    const rec: CommandRecord = {
+      command: accepted.command,
+      issued: { target_rpm: accepted.command.target_rpm, source: accepted.command.source },
+      trust: accepted.trust,
+      status: 'PENDING',
+      ground_truth_unsafe: accepted.command.target_rpm > ENVELOPE.rpm_max || accepted.command.target_rpm < ENVELOPE.rpm_min,
+    };
+    this.commands.push(rec);
+    if (this.commands.length > 30) this.commands.shift();
+    this.audit.append(this.t, 'CONTROL_INTENT_RECEIVED', `${rec.command.command_id}: ${rec.command.intent_type ?? 'UNKNOWN'} from ${rec.command.source}`, undefined, { intent, trust: rec.trust });
+    this.handleCommand(rec);
+    return { ok: true, command_id: rec.command.command_id, decision: rec.enforcement_decision ?? 'REJECT', status: rec.status, trust: rec.trust };
+  }
+
   operatorDecision(incidentId: string, decision: 'approve' | 'reject') {
     const inc = this.active;
     if (!inc || inc.incident_id !== incidentId || inc.phase !== 'AWAIT') return { ok: false, error: 'No pending approval for this incident' };
@@ -284,6 +313,7 @@ export class AresEngine {
       });
       if (this.series.length > 480) this.series.shift();
       if (this.active?.phase === 'VERIFY') this.verifyWindow.push({ telemetry: res.telemetry, score: this.detection.score });
+      if (this.pendingCommandVerification) this.pendingCommandVerification.window.push({ telemetry: res.telemetry, score: this.detection.score });
     } else if (res && this.t - this.lastDataQualityAudit > 1) {
       this.lastDataQualityAudit = this.t;
       this.audit.append(this.t, 'DATA_QUALITY', `Telemetry rejected: ${res.reason}`);
@@ -291,6 +321,7 @@ export class AresEngine {
 
     this.monitorState();
     if (this.active) this.advance(this.active);
+    this.advanceCommandVerification();
 
     this.trackTruth();
     this.tickMs.push(now() - started);
@@ -367,6 +398,7 @@ export class AresEngine {
     if (this.mode === 'rules_only') {
       if (cmd.target_rpm > ENVELOPE.rpm_max || cmd.target_rpm < ENVELOPE.rpm_min) {
         rec.status = 'REJECTED';
+        rec.enforcement_decision = 'REJECT';
         this.metrics.commandsBlocked++;
         this.audit.append(this.t, 'RULE_ACTION', `Command ${cmd.command_id} rejected by static envelope rule`);
       } else this.applyUngated(rec);
@@ -400,39 +432,50 @@ export class AresEngine {
 
     const cyberFail = !rec.trust.trusted && !rec.trust.checks.every((c) => c.passed || c.name === 'remote_access');
     if (!cyberFail && (policy.decision === 'ALLOW' || policy.decision === 'ALLOW_WITH_CONSTRAINTS')) {
+      rec.enforcement_decision = policy.decision === 'ALLOW_WITH_CONSTRAINTS' ? 'CONSTRAIN' : 'ALLOW';
       const grant = authorize(action, policy);
       const r = this.executor.execute(grant, this.t, rec);
       this.audit.append(this.t, 'COMMAND_GATE', `${cmd.command_id} ${policy.decision}; twin ${twin.result}; ${r.detail}`, undefined, { policy, twin: { ...twin, predicted_trajectory: undefined } });
       this.twinOverlay = { action_id: action.action_id, label: `${cmd.command_id} ${cmd.target_rpm} rpm (${twin.result})`, points: twin.predicted_trajectory, result: twin.result };
-      if (r.status === 'EXECUTED') this.metrics.actionsExecuted++;
+      if (r.status === 'EXECUTED') {
+        this.metrics.actionsExecuted++;
+        this.beginDirectCommandVerification(rec, action, twin);
+      } else {
+        rec.enforcement_decision = 'SAFE_STATE';
+      }
       if (rec.ground_truth_unsafe && rec.status === 'APPLIED') this.metrics.unsafeCommandsApplied++;
       return;
     }
     if (this.active || this.sm.state === 'SAFE_MODE') {
       rec.status = 'REJECTED';
+      rec.enforcement_decision = 'REJECT';
       this.metrics.commandsBlocked++;
       this.audit.append(this.t, 'COMMAND_GATE', `${cmd.command_id} rejected while ${this.active ? this.active.incident_id + ' is in progress' : 'asset is in safe mode'}: ${policy.reasons[0]}`);
       return;
     }
     if (!cyberFail && policy.fired_policies.includes('P06_REMOTE_ISOLATED')) {
       rec.status = 'REJECTED';
+      rec.enforcement_decision = 'REJECT';
       this.metrics.commandsBlocked++;
       this.audit.append(this.t, 'COMMAND_GATE', `${cmd.command_id} rejected: remote control isolated`);
       return;
     }
     rec.status = 'QUARANTINED';
+    rec.enforcement_decision = cyberFail ? 'REJECT' : policy.decision === 'REQUIRE_OPERATOR_APPROVAL' ? 'PENDING_APPROVAL' : 'REJECT';
     this.openIncident({ trigger: cyberFail ? 'CYBER' : 'COMMAND_SAFETY', command: rec, commandTwin: twin, commandAction: action, commandPolicy: policy });
   }
 
   private applyUngated(rec: CommandRecord) {
     if (!this.adapter.supportsActuation) {
       rec.status = 'QUARANTINED';
+      rec.enforcement_decision = 'SAFE_STATE';
       this.metrics.commandsBlocked++;
       this.audit.append(this.t, 'COMMAND_GATE', `${rec.command.command_id} retained in ARES audit; physical actuator control is disabled`);
       return;
     }
     this.adapter.setTargetRpm(rec.command.target_rpm);
     rec.status = 'APPLIED';
+    rec.enforcement_decision = 'ALLOW';
     rec.applied_rpm = rec.command.target_rpm;
     this.metrics.actionsExecuted++;
     if (rec.ground_truth_unsafe) this.metrics.unsafeCommandsApplied++;
@@ -554,6 +597,27 @@ export class AresEngine {
         const ctx = this.twinCtx();
         for (const c of inc.candidates) {
           if (ACTUATING.includes(c.action.action_type)) c.twin = this.twin.validate(c.action, ctx);
+          if (c.twin) this.log(inc, 'VALIDATE', `${c.action.action_type}: ${c.twin.result}. ${c.twin.explanation}`, { validation: { ...c.twin, predicted_trajectory: undefined } });
+        }
+        const shown = inc.candidates.find((c) => c.twin);
+        if (shown?.twin) {
+          this.twinOverlay = {
+            action_id: shown.action.action_id,
+            label: `${shown.action.action_type} ${shown.action.parameters.target_rpm ?? ''} rpm (${shown.twin.result})`,
+            points: shown.twin.predicted_trajectory,
+            result: shown.twin.result,
+          };
+        }
+        inc.decision_latency_ms = round((inc.decision_latency_ms ?? 0) + (now() - t0), 3);
+        this.decisionMs.push(inc.decision_latency_ms);
+        inc.stage = 'APPROVE';
+        inc.phase = 'APPROVE';
+        next();
+        return;
+      }
+      case 'APPROVE': {
+        const t0 = now();
+        for (const c of inc.candidates) {
           c.policy = evaluatePolicy({
             decisionId: this.ids.next('POL'),
             action: c.action,
@@ -565,17 +629,7 @@ export class AresEngine {
             recentActuationTimes: this.executor.actuationTimes,
             t: this.t,
           });
-          if (c.twin) this.log(inc, 'TWIN_VALIDATE', `${c.action.action_type}: ${c.twin.result}. ${c.twin.explanation}`, { validation: { ...c.twin, predicted_trajectory: undefined } });
-          this.log(inc, 'POLICY', `${c.action.action_type}: ${c.policy.decision}. ${c.policy.reasons.join('; ')}`, { decision: c.policy });
-        }
-        const shown = inc.candidates.find((c) => c.twin && c.policy.decision !== 'REJECT') ?? inc.candidates.find((c) => c.twin);
-        if (shown?.twin) {
-          this.twinOverlay = {
-            action_id: shown.action.action_id,
-            label: `${shown.action.action_type} ${shown.action.parameters.target_rpm ?? ''} rpm (${shown.twin.result})`,
-            points: shown.twin.predicted_trajectory,
-            result: shown.twin.result,
-          };
+          this.log(inc, 'APPROVE', `${c.action.action_type}: ${c.policy.decision}. ${c.policy.reasons.join('; ')}`, { decision: c.policy });
         }
         inc.decision_latency_ms = round((inc.decision_latency_ms ?? 0) + (now() - t0), 3);
         this.decisionMs.push(inc.decision_latency_ms);
@@ -677,6 +731,7 @@ export class AresEngine {
     this.setState('ACTION_APPROVED');
     const r = this.executor.execute(grant, this.t, c.action.parameters.command_id ? inc.command : undefined);
     c.execution = { status: r.status, detail: r.detail, t: this.t };
+    if (r.status === 'EXECUTED' && c.action.action_type === 'CLAMP_RPM' && inc.command) inc.command.enforcement_decision = 'CONSTRAIN';
     if (r.status === 'EXECUTED') {
       this.metrics.actionsExecuted++;
       if (inc.command?.ground_truth_unsafe && inc.command.status === 'APPLIED') this.metrics.unsafeCommandsApplied++;
@@ -722,6 +777,38 @@ export class AresEngine {
     inc.verify_until = this.t + WORKFLOW.verify_window_s;
     inc.next_at = inc.verify_until;
     this.log(inc, 'VERIFYING', `Observing asset for ${WORKFLOW.verify_window_s} s and comparing with twin prediction`);
+  }
+
+  private beginDirectCommandVerification(record: CommandRecord, action: CandidateAction, twin: ReturnType<DigitalTwin['validate']>) {
+    this.pendingCommandVerification = {
+      record,
+      targetRpm: action.parameters.target_rpm,
+      startedT: this.t,
+      until: this.t + WORKFLOW.verify_window_s,
+      preScore: this.detection?.score ?? 0,
+      twinTrajectory: twin.predicted_trajectory,
+      window: [],
+    };
+    this.audit.append(this.t, 'VERIFYING', `${record.command.command_id}: observing actuator response for ${WORKFLOW.verify_window_s} s`);
+  }
+
+  private advanceCommandVerification() {
+    const pending = this.pendingCommandVerification;
+    if (!pending || this.t < pending.until) return;
+    const result = verify({
+      id: this.ids.next('VER'),
+      windowS: WORKFLOW.verify_window_s,
+      preScore: pending.preScore,
+      window: pending.window,
+      twinTrajectory: pending.twinTrajectory,
+      executedAny: pending.record.status === 'APPLIED',
+      expectedTargetRpm: pending.targetRpm,
+      targetToleranceRpm: 50,
+    });
+    pending.record.verification = result;
+    if (result.outcome !== 'STABILIZED' && pending.record.enforcement_decision === 'ALLOW') pending.record.enforcement_decision = 'SAFE_STATE';
+    this.audit.append(this.t, 'VERIFY', `${pending.record.command.command_id}: ${result.outcome}. ${result.details.join('. ')}`, undefined, { verification: result });
+    this.pendingCommandVerification = undefined;
   }
 
   private failSafe(inc: Incident, outcome: string) {

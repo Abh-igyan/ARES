@@ -6,14 +6,21 @@ The bridge does not control the motor.
 
 ## Install and run
 
-From the repository root:
+Start the backend in a separate terminal first. The backend must receive `ASSET_MODE=physical`; setting it only in the bridge terminal does not change the already-running Next.js process.
+
+Terminal 1, from the repository root:
+
+```powershell
+.\scripts\start-physical.ps1
+```
+
+Terminal 2, from the repository root:
 
 ```powershell
 python -m venv .venv-edge
 .\.venv-edge\Scripts\Activate.ps1
 python -m pip install -r edge_bridge\requirements.txt
 
-$env:ASSET_MODE = "physical"
 $env:EDGE_SERIAL_PORT = "COM3"
 $env:EDGE_BAUD_RATE = "115200"
 $env:ARES_BACKEND_URL = "http://127.0.0.1:3210"
@@ -22,9 +29,11 @@ $env:EDGE_SOURCE_ID = "arduino-edge-01"
 python -m edge_bridge.serial_bridge
 ```
 
+Alternatively, set `ASSET_MODE=physical` before starting `npm.cmd run dev`, or put it in `.env.local` and restart the backend. Do not expect `.env.example` to be loaded automatically.
+
 On Linux, replace the port with the Arduino device path, for example `/dev/ttyACM0`.
 
-The bridge reconnects after serial or backend transport failures. It ignores firmware startup lines and only forwards measurement lines matching:
+The bridge reconnects after serial or backend transport failures. If the backend returns HTTP 409 because it is still in simulated mode, the bridge prints a configuration error and waits instead of treating the problem as a bad Arduino connection. It ignores firmware startup lines and only forwards measurement lines matching:
 
 ```text
 RPM: 1560 | RPM Pulses: 26 | Vibration Events/sec: 7

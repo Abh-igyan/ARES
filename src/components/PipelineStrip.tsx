@@ -22,6 +22,7 @@ export default function PipelineStrip({ snap }: { snap: EngineSnapshot }) {
       case 'SENSE': activeDisplayIndex = 0; break;
       case 'REASON': activeDisplayIndex = 1; break; // Diagnose
       case 'VALIDATE': activeDisplayIndex = 2; break;
+      case 'APPROVE': activeDisplayIndex = 3; break;
       case 'ACT': activeDisplayIndex = snap.pendingApproval ? 3 : 4; break;
       case 'VERIFY': activeDisplayIndex = 5; break;
       default: activeDisplayIndex = 5;

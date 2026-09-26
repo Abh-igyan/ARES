@@ -10,6 +10,7 @@
     "demo": "next build && next start -p 3210",
     "test": "vitest run",
     "scenario": "tsx scripts/run-scenario.ts",
+    "control-source": "tsx scripts/run-control-source.ts",
     "evaluate": "tsx scripts/evaluate.ts"
   },
   "dependencies": {
