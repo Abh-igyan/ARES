@@ -222,6 +222,16 @@ describe('physical Arduino adapter', () => {
     expect(adapter.nextActuatorCommand()?.target_rpm).toBe(1400);
   });
 
+  it('allows the first bounded physical command when the motor is stopped', () => {
+    const adapter = new PhysicalArduinoAssetAdapter(ASSET_ID);
+    const engine = new AresEngine({ adapter, pretrain: false });
+    adapter.markActuatorBridgeHeartbeat();
+    expect(engine.ingestPhysicalTelemetry({ ...packet(1), rpm: 0, vibration_events_per_sec: 0 }).ok).toBe(true);
+    engine.step();
+    expect(engine.submitControlIntent(new ScadaSimulator({ targetRpm: 1400 }).nextIntent()).decision).toBe('ALLOW');
+    expect(adapter.nextActuatorCommand()?.target_rpm).toBe(1400);
+  });
+
   it('rejects a physical command above the 500 RPM step limit', () => {
     const adapter = new PhysicalArduinoAssetAdapter(ASSET_ID);
     const engine = new AresEngine({ adapter, pretrain: false });

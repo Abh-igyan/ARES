@@ -75,10 +75,11 @@ export class DigitalTwin {
       this.latencies.push(latency);
       const target = targetFor(action, ctx.setpoint);
       const delta = Math.abs(target - ctx.telemetry.rpm);
+      const startup = ctx.telemetry.rpm < ENVELOPE.rpm_min;
       const events = ctx.telemetry.vibration_events_per_sec ?? 0;
       const constraints: TwinValidation['constraint_results'] = [
         { name: 'physical_rpm_envelope', passed: target >= ENVELOPE.rpm_min && target <= ENVELOPE.rpm_max, detail: `target ${target} rpm (allowed ${ENVELOPE.rpm_min}-${ENVELOPE.rpm_max})` },
-        { name: 'physical_command_step', passed: delta <= ENVELOPE.rpm_step_max, detail: `change ${delta} rpm (max ${ENVELOPE.rpm_step_max})` },
+        { name: 'physical_command_step', passed: startup || delta <= ENVELOPE.rpm_step_max, detail: startup ? `startup from stopped state to ${target} rpm` : `change ${delta} rpm (max ${ENVELOPE.rpm_step_max})` },
         { name: 'qualitative_vibration_guard', passed: events < ENVELOPE.physical_vibration_events_threshold || target < ctx.telemetry.rpm, detail: `${events} SW-420 events/sec; recovery reductions are permitted during a fault` },
       ];
       const violations = constraints.filter((item) => !item.passed);
