@@ -56,7 +56,7 @@ The backend converts this into the existing internal `Telemetry` contract and ma
 
 Physical packets drive the normal ARES state machine. The physical profile validates RPM freshness, the 300-1800 RPM envelope, 500 RPM command steps, and qualitative SW-420 event state. Sustained events above the configured threshold trigger mechanical-fault diagnosis and a bounded 40% speed reduction. Temperature/current residuals, wear estimation from calibrated vibration, and continuous-vibration thresholds remain unavailable.
 
-The policy and audit layers remain active. The physical adapter queues only policy-approved commands, and exposes actuation only while fresh telemetry and a bridge heartbeat are present. The Python bridge validates and dispatches commands, while the Arduino applies local RPM/PWM/watchdog limits and returns ACK/NACK. Physical verification still requires subsequent RPM telemetry.
+The policy and audit layers remain active. The physical adapter queues only policy-approved commands, and exposes actuation only while fresh telemetry and a bridge heartbeat are present. The Python bridge validates and dispatches commands, while the Arduino applies local RPM/PWM/watchdog limits and returns ACK/NACK. After a `SET_RPM` ACK, the bridge sends a `KEEPALIVE` containing the exact accepted command identity and target about once per second. The Arduino accepts that refresh only for its current command and uses it to extend the three-second lease. Physical verification still requires subsequent RPM telemetry.
 
 ## Configuration
 

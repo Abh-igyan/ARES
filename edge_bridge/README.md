@@ -75,11 +75,12 @@ python -m unittest edge_bridge.test_serial_bridge
 3. The bridge polls `GET /api/actuator/commands/next` and validates asset ID, signature, sequence, expiry, and the `300-1800 RPM` bridge limit.
 4. The bridge writes one JSON command line to USB serial.
 5. The Arduino rejects wrong-asset, replayed, malformed, or out-of-range commands locally. It starts at bounded PWM 120, enforces `MAX_PWM=200`, ramps gradually, and uses a three-second command watchdog.
+6. After an accepted `SET_RPM`, the bridge sends a `KEEPALIVE` lease refresh about once per second. The refresh repeats the exact accepted command ID, sequence, asset ID, and target RPM; it cannot change the motor setpoint. If the bridge, serial link, or backend fails, refreshes stop and the Arduino shuts the motor down after three seconds.
 6. The Arduino emits an ACK or NACK. The bridge posts it to `POST /api/actuator/ack`.
 7. ARES records dispatch/application status, but later RPM telemetry remains the authoritative physical verification.
 
 The physical twin validates RPM freshness, the 300-1800 RPM envelope, 500 RPM command steps, and qualitative SW-420 event state. Temperature, current, load, and calibrated vibration remain unavailable.
 
-The firmware is in `hardware/arduino_motor_phase4/arduino_motor_phase4.ino`. It boots through a watchdog-controlled PWM-120 baseline and must be flashed before enabling actuator mode.
+The firmware is in `hardware/arduino_motor_phase4/arduino_motor_phase4.ino`. It boots through a watchdog-controlled PWM-120 baseline and must be flashed before enabling actuator mode. A normal approved target continues running because the bridge refreshes its lease; this is not achieved by disabling the watchdog.
 
 `analogWrite()` accepts 8-bit values from 0 to 255 on the Uno, so 200 is a valid duty-cycle value. It is not certification that this motor is safe at that duty cycle. The prototype has no motor current or temperature sensor and no motor datasheet in the repository. Validate motor current, gearbox load, L298N temperature, and maximum mechanical RPM on the bench before sustained use. ARES limits target RPM to 1800; the firmware additionally limits PWM to 200.

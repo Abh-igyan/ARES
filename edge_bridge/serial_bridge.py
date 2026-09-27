@@ -131,6 +131,8 @@ class EdgeBridge:
         self._last_target_rpm: Optional[int] = None
         self._last_command_poll = 0.0
         self._last_heartbeat = 0.0
+        self._active_command: Optional[dict[str, Any]] = None
+        self._last_keepalive = 0.0
 
     def stop(self) -> None:
         self._stop = True
@@ -268,10 +270,30 @@ class EdgeBridge:
             response.setdefault("sequence", command.sequence)
             response.setdefault("timestamp", datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))
             self.post_ack(response)
-            self._last_command_sequence = command.sequence
-            self._last_target_rpm = command.target_rpm
+            if response.get("type") == "ACK" and response.get("status") == "ACCEPTED":
+                self._last_command_sequence = command.sequence
+                self._last_target_rpm = command.target_rpm
+                self._active_command = raw.copy()
+                self._last_keepalive = time.monotonic()
             return
         raise BackendError(f"Arduino ACK timeout for {command.command_id}")
+
+    def send_keepalive(self, port: Any) -> None:
+        """Refresh only the currently accepted ARES command's Arduino lease."""
+        if self._active_command is None:
+            return
+        active = self._active_command
+        keepalive = {
+            "protocol_version": active["protocol_version"],
+            "command": "KEEPALIVE",
+            "command_id": active["command_id"],
+            "asset_id": active["asset_id"],
+            "sequence": active["sequence"],
+            "target_rpm": active["target_rpm"],
+            "watchdog_ms": active["watchdog_ms"],
+        }
+        port.write((json.dumps(keepalive, separators=(",", ":")) + "\n").encode("ascii"))
+        self._last_keepalive = time.monotonic()
 
     def run_session(self) -> None:
         if serial is None:
@@ -281,6 +303,8 @@ class EdgeBridge:
         LOG.info("Opening Arduino serial port %s at %s baud", self.config.serial_port, self.config.baud_rate)
         with serial.Serial(self.config.serial_port, self.config.baud_rate, timeout=1) as port:
             LOG.info("Arduino serial connection established")
+            self._active_command = None
+            self._last_keepalive = 0.0
             while not self._stop:
                 if time.monotonic() - self._last_heartbeat >= self.config.heartbeat_interval_s:
                     self.post_heartbeat()
@@ -290,6 +314,8 @@ class EdgeBridge:
                     raw_command = self.poll_command()
                     if raw_command is not None:
                         self.dispatch_command(port, raw_command)
+                if self._active_command is not None and time.monotonic() - self._last_keepalive >= self.config.heartbeat_interval_s:
+                    self.send_keepalive(port)
                 raw = port.readline()
                 if not raw:
                     continue

@@ -2,7 +2,8 @@
 // Arduino Uno + L298N + LM393 IR + SW-420.
 // The USB bridge sends bounded JSON commands; telemetry remains compatible with
 // the existing Python parser. PWM is deliberately stopped at boot until ARES
-// sends an accepted SET_RPM command.
+// sends an accepted SET_RPM command. The bridge then refreshes that command's
+// lease with KEEPALIVE messages; losing the bridge still trips the watchdog.
 
 #include <Arduino.h>
 
@@ -35,6 +36,7 @@ unsigned long lastMeasurement = 0;
 unsigned long lastControl = 0;
 bool bootBaseline = true;
 String lineBuffer;
+String lastCommandId;
 
 void rpmISR() {
   unsigned long now = micros();
@@ -88,6 +90,20 @@ void handleCommand(const String &json) {
   long sequence = field(json, "sequence").toInt();
   long requested = field(json, "target_rpm").toInt();
 
+  if (type == "KEEPALIVE") {
+    // A keepalive can only extend the lease of the exact command already
+    // accepted by this Arduino. It cannot change the target or sequence.
+    if (commandId.length() == 0 || assetId != "MOTOR-01" ||
+        commandId != lastCommandId || sequence != (long)lastCommandSequence ||
+        requested != targetRpm || targetRpm <= 0) {
+      ack("NACK", commandId, sequence, "REJECTED", "INVALID_KEEPALIVE");
+      return;
+    }
+    lastCommandMillis = millis();
+    ack("ACK", commandId, sequence, "ACCEPTED", "LEASE_REFRESHED");
+    return;
+  }
+
   if (type != "SET_RPM" || commandId.length() == 0 || assetId != "MOTOR-01") {
     ack("NACK", commandId, sequence, "REJECTED", "INVALID_COMMAND");
     return;
@@ -104,6 +120,7 @@ void handleCommand(const String &json) {
   targetRpm = requested;
   bootBaseline = false;
   lastCommandSequence = sequence;
+  lastCommandId = commandId;
   lastCommandMillis = millis();
   ack("ACK", commandId, sequence, "ACCEPTED", "COMMAND_ACCEPTED");
 }
