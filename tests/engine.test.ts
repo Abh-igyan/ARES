@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ACTION_RISK, ASSET_ID } from '../src/engine/config';
+import { physicalRecoveryTarget } from '../src/engine/actions';
 import { CommandChannel } from '../src/engine/cyber';
 import { AresEngine } from '../src/engine/engine';
 import { Executor } from '../src/engine/executor';
@@ -241,6 +242,13 @@ describe('physical Arduino adapter', () => {
     const result = engine.submitControlIntent(new ScadaSimulator({ targetRpm: 1600 }).nextIntent());
     expect(result.decision).toBe('REJECT');
     expect(adapter.nextActuatorCommand()).toBeUndefined();
+  });
+
+  it('bounds physical vibration recovery to one safe command step', () => {
+    expect(physicalRecoveryTarget(1500)).toBe(1000);
+    expect(physicalRecoveryTarget(1200)).toBe(700);
+    expect(physicalRecoveryTarget(700)).toBe(400);
+    expect(physicalRecoveryTarget(400)).toBe(300);
   });
 });
 

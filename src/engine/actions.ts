@@ -15,6 +15,19 @@ export interface CandidateContext {
   learning: LearningMemory;
 }
 
+/**
+ * Calculate a physical recovery target without violating the normal command
+ * step bound. A recovery may reduce speed by at most one bounded step; a
+ * later fault observation can request the next reduction if needed.
+ */
+export function physicalRecoveryTarget(currentRpm: number): number {
+  const factorTarget = Math.max(
+    ENVELOPE.physical_recovery_min_rpm,
+    Math.round((currentRpm * ENVELOPE.physical_recovery_factor) / 100) * 100,
+  );
+  return Math.max(ENVELOPE.physical_recovery_min_rpm, currentRpm - ENVELOPE.rpm_step_max, factorTarget);
+}
+
 /** FR-06: candidates come only from a bounded vocabulary with typed parameters. Never free text. */
 export function generateCandidates(ctx: CandidateContext): CandidateAction[] {
   const { diagnosis, command, twin, twinCtx } = ctx;
@@ -64,7 +77,7 @@ export function generateCandidates(ctx: CandidateContext): CandidateAction[] {
     case 'MECHANICAL_ANOMALY': {
       const physical = twinCtx.telemetry?.telemetry_profile === 'arduino_ir_sw420';
       const rpm = physical
-        ? Math.max(ENVELOPE.physical_recovery_min_rpm, Math.round((twinCtx.setpoint * ENVELOPE.physical_recovery_factor) / 100) * 100)
+        ? physicalRecoveryTarget(twinCtx.setpoint)
         : twin.searchSafeRpm(twinCtx, twinCtx.setpoint - 100, 'vibration');
       const learned = ctx.learning.best(diagnosis.classification);
       if (rpm) {
