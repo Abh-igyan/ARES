@@ -15,6 +15,7 @@ const int VIBRATION_PIN = 3;
 const long MIN_RPM = 300;
 const long MAX_RPM = 1800;
 const int MAX_PWM = 200;
+const int BOOT_BASELINE_PWM = 120;
 const int PWM_STEP = 5;
 const unsigned long COMMAND_WATCHDOG_MS = 3000;
 const unsigned long MIN_PULSE_INTERVAL_US = 5000;
@@ -32,6 +33,7 @@ unsigned long lastCommandMillis = 0;
 unsigned long lastCommandSequence = 0;
 unsigned long lastMeasurement = 0;
 unsigned long lastControl = 0;
+bool bootBaseline = true;
 String lineBuffer;
 
 void rpmISR() {
@@ -100,6 +102,7 @@ void handleCommand(const String &json) {
   }
 
   targetRpm = requested;
+  bootBaseline = false;
   lastCommandSequence = sequence;
   lastCommandMillis = millis();
   ack("ACK", commandId, sequence, "ACCEPTED", "COMMAND_ACCEPTED");
@@ -118,14 +121,18 @@ void readCommands() {
 }
 
 void safeWatchdog() {
-  if (targetRpm > 0 && millis() - lastCommandMillis > COMMAND_WATCHDOG_MS) targetRpm = 0;
+  if ((bootBaseline || targetRpm > 0) && millis() - lastCommandMillis > COMMAND_WATCHDOG_MS) {
+    targetRpm = 0;
+    bootBaseline = false;
+  }
 }
 
 void controlMotor() {
   if (millis() - lastControl < 250) return;
   lastControl = millis();
   int desired = pwmValue;
-  if (targetRpm == 0) desired = 0;
+  if (bootBaseline) desired = BOOT_BASELINE_PWM;
+  else if (targetRpm == 0) desired = 0;
   else if (measuredRpm < targetRpm - 40) desired += PWM_STEP;
   else if (measuredRpm > targetRpm + 40) desired -= PWM_STEP;
   desired = constrain(desired, 0, MAX_PWM);
@@ -141,6 +148,8 @@ void setup() {
   digitalWrite(IN1, HIGH);
   digitalWrite(IN2, LOW);
   analogWrite(ENA, 0);
+  pwmValue = 0;
+  lastCommandMillis = millis();
   pinMode(IR_PIN, INPUT);
   pinMode(VIBRATION_PIN, INPUT);
   attachInterrupt(digitalPinToInterrupt(IR_PIN), rpmISR, FALLING);

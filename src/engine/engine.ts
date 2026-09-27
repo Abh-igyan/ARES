@@ -98,6 +98,7 @@ export class AresEngine {
   private lastDataQualityAudit = -10;
   private rulesOnlyCooldown = 0;
   private verifyWindow: { telemetry: Telemetry; score: number }[] = [];
+  private verifyPhysicalFaultEvents?: number;
   private pendingCommandVerification?: { record: CommandRecord; targetRpm?: number; startedT: number; until: number; preScore: number; twinTrajectory?: TwinPoint[]; window: { telemetry: Telemetry; score: number }[] };
   private timer?: ReturnType<typeof setInterval>;
   private tickMs: number[] = [];
@@ -325,9 +326,9 @@ export class AresEngine {
       this.series.push({
         t: this.t,
         rpm: round(res.telemetry.rpm, 0),
-        temperature: round(res.telemetry.temperature, 2),
-        vibration: round(res.telemetry.vibration, 3),
-        current: round(res.telemetry.current, 2),
+        temperature: res.telemetry.temperature === null ? 0 : round(res.telemetry.temperature, 2),
+        vibration: res.telemetry.vibration === null ? 0 : round(res.telemetry.vibration, 3),
+        current: res.telemetry.current === null ? 0 : round(res.telemetry.current, 2),
         vibration_events_per_sec: round(res.telemetry.vibration_events_per_sec ?? 0, 0),
         score: this.detection.score,
         ml: this.detection.ml_score,
@@ -393,10 +394,13 @@ export class AresEngine {
     if (this.t < this.rulesOnlyCooldown) return;
     let target: number | undefined;
     let why = '';
-    if (tel.vibration > ENVELOPE.vib_max) {
+    if (tel.telemetry_profile === 'arduino_ir_sw420' && (tel.vibration_events_per_sec ?? 0) >= ENVELOPE.physical_vibration_events_threshold) {
       target = Math.max(ENVELOPE.rpm_min, Math.round((this.adapter.getSetpoint() * 0.6) / 100) * 100);
+      why = 'qualitative vibration events above threshold';
+    } else if (tel.vibration !== null && tel.vibration > ENVELOPE.vib_max) {
+      target = Math.max(ENVELOPE.rpm_min, Math.round((this.adapter.getSetpoint() * 0.8) / 100) * 100);
       why = 'vibration above limit';
-    } else if (tel.temperature > ENVELOPE.temp_max) {
+    } else if (tel.temperature !== null && tel.temperature > ENVELOPE.temp_max) {
       target = Math.max(ENVELOPE.rpm_min, Math.round((this.adapter.getSetpoint() * 0.8) / 100) * 100);
       why = 'temperature above limit';
     }
@@ -713,6 +717,7 @@ export class AresEngine {
           twinTrajectory: actuated?.twin?.predicted_trajectory,
           executedAny: executed.length > 0,
           commandBlocked: inc.command?.status === 'REJECTED' || inc.command?.status === 'CLAMPED',
+          physicalFaultEvents: this.verifyPhysicalFaultEvents,
         });
         inc.verification = v;
         this.log(inc, 'VERIFY', `${v.outcome}. ${v.details.join('. ')}`, { verification: v });
@@ -795,6 +800,7 @@ export class AresEngine {
     inc.stage = 'VERIFY';
     inc.phase = 'VERIFY';
     this.verifyWindow = [];
+    this.verifyPhysicalFaultEvents = this.latest?.telemetry_profile === 'arduino_ir_sw420' ? this.latest.vibration_events_per_sec : undefined;
     inc.verify_until = this.t + WORKFLOW.verify_window_s;
     inc.next_at = inc.verify_until;
     this.log(inc, 'VERIFYING', `Observing asset for ${WORKFLOW.verify_window_s} s and comparing with twin prediction`);

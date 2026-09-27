@@ -67,6 +67,7 @@ class BridgeConfig:
     physical_min_rpm: int = 300
     physical_max_rpm: int = 1800
     max_pwm: int = 200
+    max_rpm_step: int = 500
 
     @classmethod
     def from_env(cls) -> "BridgeConfig":
@@ -84,6 +85,7 @@ class BridgeConfig:
             physical_min_rpm=int(os.getenv("PHYSICAL_MIN_RPM", "300")),
             physical_max_rpm=int(os.getenv("PHYSICAL_MAX_RPM", "1800")),
             max_pwm=int(os.getenv("ARDUINO_MAX_PWM", "200")),
+            max_rpm_step=int(os.getenv("MAX_RPM_STEP", "500")),
         )
 
 
@@ -126,6 +128,7 @@ class EdgeBridge:
         self.sequences = SequenceGenerator()
         self._stop = False
         self._last_command_sequence = 0
+        self._last_target_rpm: Optional[int] = None
         self._last_command_poll = 0.0
         self._last_heartbeat = 0.0
 
@@ -198,6 +201,8 @@ class EdgeBridge:
             raise BackendError("actuator watchdog outside bridge limit")
         if not self.config.physical_min_rpm <= command.target_rpm <= self.config.physical_max_rpm:
             raise BackendError(f"target rpm outside bridge limit {self.config.physical_min_rpm}-{self.config.physical_max_rpm}")
+        if self._last_target_rpm is not None and abs(command.target_rpm - self._last_target_rpm) > self.config.max_rpm_step:
+            raise BackendError(f"target rpm step exceeds bridge limit {self.config.max_rpm_step}")
         return command
 
     def poll_command(self) -> Optional[dict[str, Any]]:
@@ -264,6 +269,7 @@ class EdgeBridge:
             response.setdefault("timestamp", datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))
             self.post_ack(response)
             self._last_command_sequence = command.sequence
+            self._last_target_rpm = command.target_rpm
             return
         raise BackendError(f"Arduino ACK timeout for {command.command_id}")
 

@@ -81,7 +81,7 @@ The FR-02 states and allowed transitions are in `stateMachine.ts`. Invalid trans
 
 ## Physical mode
 
-The physical mode is selected with `ASSET_MODE=physical`. The Python bridge reads the Arduino USB serial port and posts to `/api/telemetry`; the backend never opens the serial port. The `PhysicalArduinoAssetAdapter` exposes the newest accepted packet to the same engine tick used by simulation. It reports `HARDWARE_IN_THE_LOOP` connection status and `supportsActuation: false`, so no policy-approved command reaches the motor yet.
+The physical mode is selected with `ASSET_MODE=physical`. The Python bridge reads the Arduino USB serial port and posts to `/api/telemetry`; the backend never opens the serial port. The `PhysicalArduinoAssetAdapter` exposes the newest accepted packet to the same engine tick used by simulation and queues only policy-approved signed actuator commands. ARES, the bridge, and Arduino enforce 300-1800 RPM; ARES and the bridge enforce a 500 RPM command step; Arduino enforces PWM <= 200, gradual ramping, and a watchdog.
 
 The Arduino packet contains RPM, one-second IR pulse count, and qualitative SW-420 vibration events/sec. It does not contain temperature, current, load, or calibrated vibration amplitude. Profile-aware detection skips simulator-only physics residuals, while RPM envelope checks and all existing provenance, policy, audit, and dashboard paths remain active.
 

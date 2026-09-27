@@ -50,8 +50,8 @@ export const SCENARIOS: Scenario[] = [
     id: 'overspeed',
     key: 'E',
     name: 'Unsafe authorized setpoint',
-    description: 'A trusted operator requests 1900 rpm. It is inside the static 2000 rpm envelope, so rules alone allow it.',
-    expected: 'Twin predicts overheating -> APPLY rejected -> CLAMP_RPM to twin-validated safe speed -> STABILIZED.',
+    description: 'A trusted operator requests 1900 rpm, above the 1800 RPM physical envelope.',
+    expected: 'ARES rejects the over-envelope request before actuation; the asset remains at its current safe speed.',
     setup: (e) => e.at(2, 'Operator console sends 1900 rpm', () => e.issueCommand(1900, 'operator_console')),
   },
 ];

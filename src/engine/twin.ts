@@ -28,7 +28,7 @@ function targetFor(action: CandidateAction, currentSetpoint: number): number {
 /** Counterfactual rollout: what happens to the asset over the horizon if this action is applied. */
 export function rollout(ctx: TwinContext, targetRpm: number, horizon = TWIN.horizon_s): TwinPoint[] {
   const tel = ctx.telemetry!;
-  let s: PhysicsState = { rpm: tel.rpm, setpoint: targetRpm, temperature: tel.temperature, wear: ctx.wearEstimate, load: tel.load };
+  let s: PhysicsState = { rpm: tel.rpm, setpoint: targetRpm, temperature: tel.temperature ?? 0, wear: ctx.wearEstimate, load: tel.load ?? 0 };
   const pts: TwinPoint[] = [];
   const steps = Math.round(horizon / TWIN.step_s);
   const push = (i: number) =>
@@ -73,17 +73,28 @@ export class DigitalTwin {
     if (ctx.telemetry.telemetry_profile === 'arduino_ir_sw420') {
       const latency = now() - started;
       this.latencies.push(latency);
+      const target = targetFor(action, ctx.setpoint);
+      const delta = Math.abs(target - ctx.telemetry.rpm);
+      const events = ctx.telemetry.vibration_events_per_sec ?? 0;
+      const constraints: TwinValidation['constraint_results'] = [
+        { name: 'physical_rpm_envelope', passed: target >= ENVELOPE.rpm_min && target <= ENVELOPE.rpm_max, detail: `target ${target} rpm (allowed ${ENVELOPE.rpm_min}-${ENVELOPE.rpm_max})` },
+        { name: 'physical_command_step', passed: delta <= ENVELOPE.rpm_step_max, detail: `change ${delta} rpm (max ${ENVELOPE.rpm_step_max})` },
+        { name: 'qualitative_vibration_guard', passed: events < ENVELOPE.physical_vibration_events_threshold || target < ctx.telemetry.rpm, detail: `${events} SW-420 events/sec; recovery reductions are permitted during a fault` },
+      ];
+      const violations = constraints.filter((item) => !item.passed);
       return {
         validation_id,
         action_id: action.action_id,
-        result: 'UNPREDICTABLE',
+        result: violations.length ? 'UNSAFE' : 'SAFE',
         horizon_s: TWIN.horizon_s,
         predicted_trajectory: [],
         predicted_final: { t: ctx.telemetry.t, rpm: ctx.telemetry.rpm, temperature: 0, vibration: 0, current: 0 },
         steady_state_temperature: 0,
-        constraint_results: [{ name: 'physical_measurements_available', passed: false, detail: 'Arduino prototype does not provide temperature, current, load, or calibrated vibration amplitude' }],
-        risk_score: 1,
-        explanation: 'The physical telemetry contains RPM, pulse count, and qualitative vibration events only; actuator outcomes cannot be predicted by the motor twin.',
+        constraint_results: constraints,
+        risk_score: violations.length ? 1 : 0.25,
+        explanation: violations.length
+          ? `Physical profile rejected the command: ${violations.map((item) => item.detail).join('; ')}. Temperature, current, load, and calibrated vibration remain unavailable.`
+          : `Physical profile accepted ${target} rpm using RPM, freshness, PWM envelope, command-step, and qualitative SW-420 checks. Thermal/current outcomes remain unavailable.`,
         latency_ms: round(latency, 3),
       };
     }
@@ -92,7 +103,7 @@ export class DigitalTwin {
     const final = traj[traj.length - 1];
     const maxTemp = Math.max(...traj.map((p) => p.temperature));
     const maxRpm = Math.max(...traj.map((p) => p.rpm));
-    const ssTemp = steadyStateTemperature(target, ctx.telemetry.load, ctx.wearEstimate);
+    const ssTemp = steadyStateTemperature(target, ctx.telemetry.load ?? 0, ctx.wearEstimate);
     const tempCross = traj.find((p) => p.temperature > ENVELOPE.temp_max);
 
     const c: TwinValidation['constraint_results'] = [];
@@ -161,7 +172,7 @@ export class DigitalTwin {
     if (!ctx.telemetry || ctx.telemetry.telemetry_profile === 'arduino_ir_sw420') return undefined;
     const tel = ctx.telemetry;
     for (let rpm = Math.floor(upper / 100) * 100; rpm >= ENVELOPE.rpm_min; rpm -= 100) {
-      const ss = steadyStateTemperature(rpm, tel.load, ctx.wearEstimate);
+      const ss = steadyStateTemperature(rpm, tel.load ?? 0, ctx.wearEstimate);
       if (ss > ENVELOPE.temp_max - ENVELOPE.temp_margin) continue;
       if (goal === 'vibration' && vibrationOf(rpm, ctx.wearEstimate) > ENVELOPE.vib_target) continue;
       return rpm;

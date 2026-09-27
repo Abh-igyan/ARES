@@ -71,7 +71,8 @@ function Chart({ spec, snap }: { spec: (typeof MAIN_SPECS)[number]; snap: Engine
 }
 
 export default function TelemetryCharts({ snap }: { snap: EngineSnapshot }) {
-  const tel = snap.asset.telemetry;
+  // Physical telemetry intentionally leaves simulator-only measurements null; this branch only renders them for simulation.
+  const tel = snap.asset.telemetry as (NonNullable<typeof snap.asset.telemetry> & { temperature: number; current: number }) | undefined;
   const freshness = Number.isFinite(snap.asset.freshness_s) ? snap.asset.freshness_s : undefined;
   const physical = tel?.telemetry_profile === 'arduino_ir_sw420';
   const specs = physical ? PHYSICAL_SPECS : MAIN_SPECS;

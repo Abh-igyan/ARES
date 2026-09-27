@@ -24,7 +24,7 @@ for (let i = 0; i < seconds / 0.25; i++) {
     const tr = e.asset.truth();
     const d = e.detection!;
     console.log(
-      `t=${e.t.toFixed(1)} state=${e.sm.state.padEnd(18)} rpm=${e.latest!.rpm.toFixed(0)} T=${e.latest!.temperature.toFixed(1)} vib=${e.latest!.vibration.toFixed(3)} (true ${tr.vibration.toFixed(3)}) I=${e.latest!.current.toFixed(2)} score=${d.score} ml=${d.ml_score} resT=${d.residuals.temperature} resI=${d.residuals.current} wear=${d.wear_estimate}`,
+      `t=${e.t.toFixed(1)} state=${e.sm.state.padEnd(18)} rpm=${e.latest!.rpm.toFixed(0)} T=${e.latest!.temperature?.toFixed(1) ?? '-'} vib=${e.latest!.vibration?.toFixed(3) ?? '-'} (true ${tr.vibration.toFixed(3)}) I=${e.latest!.current?.toFixed(2) ?? '-'} score=${d.score} ml=${d.ml_score} resT=${d.residuals.temperature} resI=${d.residuals.current} wear=${d.wear_estimate}`,
     );
   }
 }

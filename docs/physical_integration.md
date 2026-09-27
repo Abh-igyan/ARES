@@ -50,11 +50,11 @@ The bridge posts this normalized packet to `POST /api/telemetry`:
 }
 ```
 
-The backend converts this into the existing internal `Telemetry` contract and marks it with `telemetry_profile: "arduino_ir_sw420"`. The internal zero placeholders for temperature, continuous vibration, current, and load are not source measurements; profile-aware detection excludes them from simulator physics residuals. This prevents a qualitative SW-420 count from being mislabeled as `mm/s`.
+The backend converts this into the existing internal `Telemetry` contract and marks it with `telemetry_profile: "arduino_ir_sw420"`. Temperature, continuous vibration, current, and load are explicitly unavailable (`null`), never fabricated as source measurements. The SW-420 value remains a qualitative event count and is never treated as `mm/s`, acceleration, RMS, or g-force.
 
 ## Detection and twin behavior
 
-Physical packets can still drive the normal ARES state machine and RPM envelope checks. Temperature/current residuals, wear estimation from calibrated vibration, and continuous-vibration thresholds are skipped because the prototype does not measure those quantities. If a physical action reaches the twin, validation returns `UNPREDICTABLE` because the available sensors are insufficient for a thermal/mechanical forecast.
+Physical packets drive the normal ARES state machine. The physical profile validates RPM freshness, the 300-1800 RPM envelope, 500 RPM command steps, and qualitative SW-420 event state. Sustained events above the configured threshold trigger mechanical-fault diagnosis and a bounded 40% speed reduction. Temperature/current residuals, wear estimation from calibrated vibration, and continuous-vibration thresholds remain unavailable.
 
 The policy and audit layers remain active. The physical adapter queues only policy-approved commands, and exposes actuation only while fresh telemetry and a bridge heartbeat are present. The Python bridge validates and dispatches commands, while the Arduino applies local RPM/PWM/watchdog limits and returns ACK/NACK. Physical verification still requires subsequent RPM telemetry.
 

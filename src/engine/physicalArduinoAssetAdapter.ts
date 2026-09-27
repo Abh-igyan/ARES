@@ -57,18 +57,17 @@ export class PhysicalArduinoAssetAdapter implements AssetAdapter {
       t,
       sequence_number: packet.sequence_number,
       rpm: packet.rpm,
-      // The Arduino prototype does not measure these quantities. They remain
-      // neutral internal values and are ignored by profile-aware logic.
-      temperature: 0,
-      vibration: 0,
-      current: 0,
-      load: 0,
+      temperature: null,
+      vibration: null,
+      current: null,
+      load: null,
       operating_mode: this.operatingMode,
       source_id: packet.source_id,
       data_quality: packet.data_quality,
       telemetry_profile: 'arduino_ir_sw420',
       rpm_pulses: packet.rpm_pulses,
       vibration_events_per_sec: packet.vibration_events_per_sec,
+      unavailable_measurements: ['temperature', 'vibration', 'current', 'load'],
     };
     this.lastReceivedAt = Date.now();
     return { ok: true as const, sequence_number: packet.sequence_number };

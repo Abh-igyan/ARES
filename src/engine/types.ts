@@ -76,10 +76,10 @@ export interface Telemetry {
   t: number; // simulation seconds
   sequence_number: number;
   rpm: number;
-  temperature: number;
-  vibration: number;
-  current: number;
-  load: number;
+  temperature: number | null;
+  vibration: number | null;
+  current: number | null;
+  load: number | null;
   operating_mode: 'AUTO' | 'LOCAL' | 'SAFE_MODE';
   source_id: string;
   data_quality: 'valid' | 'suspect' | 'invalid';
@@ -89,6 +89,7 @@ export interface Telemetry {
   rpm_pulses?: number;
   /** Raw qualitative SW-420 transition count per second. Not acceleration or RMS. */
   vibration_events_per_sec?: number;
+  unavailable_measurements?: ('temperature' | 'vibration' | 'current' | 'load')[];
 }
 
 export interface Command {

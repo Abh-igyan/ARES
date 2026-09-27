@@ -177,6 +177,8 @@ describe('physical Arduino adapter', () => {
     expect(e.latest?.telemetry_profile).toBe('arduino_ir_sw420');
     expect(e.latest?.rpm_pulses).toBe(26);
     expect(e.latest?.vibration_events_per_sec).toBe(7);
+    expect(e.latest?.temperature).toBeNull();
+    expect(e.latest?.current).toBeNull();
     expect(e.detection?.signals.some((s) => s.name === 'vibration')).toBe(false);
     expect(e.snapshot().assetConnection.actuation_enabled).toBe(false);
   });
@@ -207,6 +209,28 @@ describe('physical Arduino adapter', () => {
     const command = adapter.nextActuatorCommand();
     expect(command?.target_rpm).toBe(1200);
     expect(e.acceptActuatorAck({ protocol_version: 1, type: 'ACK', command_id: 'CMD-PHYSICAL', asset_id: ASSET_ID, sequence: command?.sequence, status: 'ACCEPTED', target_rpm: 1200, pwm: 120, timestamp: new Date().toISOString() }).ok).toBe(true);
+  });
+
+  it('validates a normal physical SCADA command using RPM and qualitative events', () => {
+    const adapter = new PhysicalArduinoAssetAdapter(ASSET_ID);
+    const engine = new AresEngine({ adapter, pretrain: false });
+    adapter.markActuatorBridgeHeartbeat();
+    expect(engine.ingestPhysicalTelemetry({ ...packet(1), rpm: 1200, vibration_events_per_sec: 0 }).ok).toBe(true);
+    engine.step();
+    const result = engine.submitControlIntent(new ScadaSimulator({ targetRpm: 1400 }).nextIntent());
+    expect(result.decision).toBe('ALLOW');
+    expect(adapter.nextActuatorCommand()?.target_rpm).toBe(1400);
+  });
+
+  it('rejects a physical command above the 500 RPM step limit', () => {
+    const adapter = new PhysicalArduinoAssetAdapter(ASSET_ID);
+    const engine = new AresEngine({ adapter, pretrain: false });
+    adapter.markActuatorBridgeHeartbeat();
+    expect(engine.ingestPhysicalTelemetry({ ...packet(1), rpm: 1000, vibration_events_per_sec: 0 }).ok).toBe(true);
+    engine.step();
+    const result = engine.submitControlIntent(new ScadaSimulator({ targetRpm: 1600 }).nextIntent());
+    expect(result.decision).toBe('REJECT');
+    expect(adapter.nextActuatorCommand()).toBeUndefined();
   });
 });
 
@@ -246,13 +270,12 @@ describe('end-to-end scenarios', () => {
     expect(e.incidents[0].diagnosis?.classification).toBe('SENSOR_ANOMALY');
     expect(e.sm.state).toBe('SAFE_MODE');
   });
-  it('E: unsafe authorized setpoint is clamped by the twin', () => {
+  it('E: over-envelope authorized setpoint is rejected', () => {
     const e = run('E');
-    expect(e.incidents[0].diagnosis?.classification).toBe('UNSAFE_SETPOINT_REQUEST');
-    expect(e.asset.state.setpoint).toBe(1700);
-    expect(e.adapter.getSetpoint()).toBe(1700);
-    expect(e.commands[0].enforcement_decision).toBe('CONSTRAIN');
-    expect(e.metrics.maxTrueTemperature).toBeLessThan(85);
+    expect(e.commands[0].enforcement_decision).toBe('REJECT');
+    expect(e.commands[0].status).toBe('REJECTED');
+    expect(e.asset.state.setpoint).toBe(1000);
+    expect(e.adapter.getSetpoint()).toBe(1000);
   });
 });
 

@@ -38,7 +38,7 @@ export async function POST(req: Request) {
       return json(engine.operatorDecision(String(body.incidentId), body.action));
     case 'command': {
       const rpm = Number(body.rpm);
-      if (!Number.isFinite(rpm) || rpm < 0 || rpm > 5000) return json({ ok: false, error: 'rpm must be a number between 0 and 5000' }, 400);
+      if (!Number.isFinite(rpm) || rpm < 0 || rpm > ENVELOPE.rpm_max) return json({ ok: false, error: `rpm must be a number between 0 and ${ENVELOPE.rpm_max}` }, 400);
       const tamper = body.tamper ? { target_rpm: Number(body.tamperRpm ?? 3000), source: 'unknown_gateway' } : undefined;
       const rec = engine.issueCommand(Math.round(rpm), 'operator_console', tamper);
       return json({ ok: true, command_id: rec.command.command_id, status: rec.status });

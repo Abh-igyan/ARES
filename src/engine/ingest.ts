@@ -9,16 +9,17 @@ const TelemetrySchema = z.object({
   t: z.number().finite(),
   sequence_number: z.number().int(),
   rpm: z.number().finite().min(0).max(10000),
-  temperature: z.number().finite().min(-50).max(300),
-  vibration: z.number().finite().min(0).max(50),
-  current: z.number().finite().min(0).max(100),
-  load: z.number().finite().min(0).max(2),
+  temperature: z.number().finite().min(-50).max(300).nullable(),
+  vibration: z.number().finite().min(0).max(50).nullable(),
+  current: z.number().finite().min(0).max(100).nullable(),
+  load: z.number().finite().min(0).max(2).nullable(),
   operating_mode: z.enum(['AUTO', 'LOCAL', 'SAFE_MODE']),
   source_id: z.string().min(1),
   data_quality: z.enum(['valid', 'suspect', 'invalid']),
   telemetry_profile: z.enum(['simulated_motor', 'arduino_ir_sw420']).default('simulated_motor'),
   rpm_pulses: z.number().int().nonnegative().optional(),
   vibration_events_per_sec: z.number().finite().nonnegative().optional(),
+  unavailable_measurements: z.array(z.enum(['temperature', 'vibration', 'current', 'load'])).optional(),
 });
 
 export type IngestResult =

@@ -68,7 +68,7 @@ The dashboard labels are backed by these engine paths. `REASON` is the implement
 - Directly allowed commands now receive a command-level verification window.
 - Detection/diagnosis are incident-oriented. A normal external setpoint is intentionally handled by enforcement without manufacturing a fault incident.
 - The simulator has a true actuator and ground truth. Physical mode now has a bounded actuator protocol, but sustained hardware use still requires bench validation of motor current, L298N temperature, mechanical RPM, and emergency-stop behavior.
-- The current Arduino sensor profile can make the twin result `UNPREDICTABLE`; existing policy may therefore require approval before a physical command is dispatched. Phase 4 does not weaken that rule.
+- The Arduino profile uses a bounded physical twin based only on RPM, freshness, command step, and qualitative SW-420 events. Temperature, current, load, and calibrated vibration remain unavailable and are not inferred. A signed in-envelope normal command can therefore receive automatic `ALLOW`; sustained qualitative vibration causes a bounded reduction and telemetry-based verification.
 
 ## Test coverage
 

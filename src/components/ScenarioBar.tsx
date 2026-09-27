@@ -26,6 +26,12 @@ export default function ScenarioBar({ snap, onBusy }: { snap?: EngineSnapshot; o
     onBusy?.(r.ok ? label : `Error: ${r.error}`);
   };
 
+  const runScada = async (target: number, compromised: 'none' | 'unsafe' = 'none') => {
+    const response = await fetch('/api/control-source', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target_rpm: target, compromised }) });
+    const body = await response.json() as { ok?: boolean; error?: string; decision?: string };
+    onBusy?.(body.ok ? `SCADA ${target} rpm: ${body.decision ?? 'submitted'}` : `Error: ${body.error ?? 'SCADA request failed'}`);
+  };
+
   const handleRunScenario = () => {
     const s = [...PRIMARY_SCENARIOS, ...ADVANCED_SCENARIOS].find(x => x.id === selectedScenario);
     if (s) run({ action: 'scenario', id: s.id }, `Scenario ${s.k} started`);
@@ -55,7 +61,7 @@ export default function ScenarioBar({ snap, onBusy }: { snap?: EngineSnapshot; o
 
         <div className="sc-group">
           <span className="sc-label">Cmd:</span>
-          <input className="input" type="number" value={rpm} min={0} max={5000} step={100} onChange={(e) => setRpm(Number(e.target.value))} style={{ width: '80px' }} />
+          <input className="input" type="number" value={rpm} min={300} max={1800} step={100} onChange={(e) => setRpm(Number(e.target.value))} style={{ width: '80px' }} />
           <span className="sc-label">rpm</span>
           <button className="btn" onClick={() => run({ action: 'command', rpm, tamper }, `Command ${rpm} rpm sent`)}>Send</button>
         </div>
@@ -65,6 +71,8 @@ export default function ScenarioBar({ snap, onBusy }: { snap?: EngineSnapshot; o
         <button className="btn ghost drawer-toggle" onClick={() => setShowAdvanced(!showAdvanced)}>
           {showAdvanced ? 'Hide Advanced Controls' : 'Advanced Controls'}
         </button>
+        <button className="btn ghost" onClick={() => void runScada(1400)}>SCADA 1400</button>
+        <button className="btn ghost" onClick={() => void runScada(3000, 'unsafe')}>SCADA unsafe</button>
         <span className="spacer" style={{ flex: 1 }} />
         <button className="btn ghost" onClick={() => run({ action: 'malformed' }, 'Malformed packet injected')}>
           Inject malformed packet

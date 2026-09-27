@@ -62,13 +62,16 @@ export function generateCandidates(ctx: CandidateContext): CandidateAction[] {
       break;
     }
     case 'MECHANICAL_ANOMALY': {
-      const rpm = twin.searchSafeRpm(twinCtx, twinCtx.setpoint - 100, 'vibration');
+      const physical = twinCtx.telemetry?.telemetry_profile === 'arduino_ir_sw420';
+      const rpm = physical
+        ? Math.max(ENVELOPE.physical_recovery_min_rpm, Math.round((twinCtx.setpoint * ENVELOPE.physical_recovery_factor) / 100) * 100)
+        : twin.searchSafeRpm(twinCtx, twinCtx.setpoint - 100, 'vibration');
       const learned = ctx.learning.best(diagnosis.classification);
       if (rpm) {
         make(
           'REDUCE_RPM',
           { target_rpm: rpm },
-          `vibration falls below ${ENVELOPE.vib_target} mm/s while the asset keeps running`,
+          physical ? `qualitative vibration events reduce while speed falls to ${rpm} rpm` : `vibration falls below ${ENVELOPE.vib_target} mm/s while the asset keeps running`,
           learned?.action_type === 'REDUCE_RPM'
             ? `Reduce mechanical load. Learned: REDUCE_RPM stabilized this fault ${learned.successes}x before`
             : 'Reduce mechanical load while maintaining operation',

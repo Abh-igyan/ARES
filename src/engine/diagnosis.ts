@@ -13,7 +13,7 @@ export interface DiagnosisInput {
  * Confidence is a heuristic evidence-strength score, not a calibrated probability.
  */
 export function diagnose({ id, detection, command, commandTwin }: DiagnosisInput): Diagnosis {
-  const physical = detection.level === 'anomaly' && detection.signals.some((s) => s.name === 'vibration' && s.score >= 0.6);
+  const physical = detection.level === 'anomaly' && detection.signals.some((s) => (s.name === 'vibration' || s.name === 'qualitative_vibration_events') && s.score >= 0.6);
 
   if (command && !command.trust.trusted) {
     const failed = command.trust.checks.filter((c) => !c.passed).map((c) => c.name);
@@ -74,7 +74,18 @@ export function diagnose({ id, detection, command, commandTwin }: DiagnosisInput
   }
 
   const top = detection.signals[0];
-  if (top?.name === 'vibration') {
+  if (top?.name === 'vibration' || top?.name === 'qualitative_vibration_events') {
+    if (top.name === 'qualitative_vibration_events') {
+      return {
+        diagnosis_id: id,
+        classification: 'MECHANICAL_ANOMALY',
+        confidence: 0.78,
+        uncertainty: 'medium',
+        evidence: [top.detail, 'SW-420 is a qualitative event counter; no acceleration or RMS claim is made', 'RPM remains available for bounded recovery control'],
+        alternatives: [{ classification: 'SENSOR_ANOMALY', note: 'qualitative sensor chatter cannot be excluded without calibrated vibration measurement' }],
+        conflicting_evidence: false,
+      };
+    }
     const consistent = Math.abs(detection.residuals.temperature) < 3 && Math.abs(detection.residuals.current) < 0.25;
     return {
       diagnosis_id: id,

@@ -29,6 +29,7 @@ $env:EDGE_SOURCE_ID = "arduino-edge-01"
 $env:ARES_EDGE_SIGNING_KEY = "ares-demo-edge-actuator-key"
 $env:PHYSICAL_MIN_RPM = "300"
 $env:PHYSICAL_MAX_RPM = "1800"
+$env:MAX_RPM_STEP = "500"
 $env:ARDUINO_MAX_PWM = "200"
 python -m edge_bridge.serial_bridge
 ```
@@ -73,12 +74,12 @@ python -m unittest edge_bridge.test_serial_bridge
 2. The physical adapter queues a signed `SET_RPM` command. It is only enabled when telemetry and the bridge heartbeat are fresh.
 3. The bridge polls `GET /api/actuator/commands/next` and validates asset ID, signature, sequence, expiry, and the `300-1800 RPM` bridge limit.
 4. The bridge writes one JSON command line to USB serial.
-5. The Arduino rejects wrong-asset, replayed, malformed, or out-of-range commands locally. It enforces `MAX_PWM=200`, gradual PWM changes, and a three-second command watchdog.
+5. The Arduino rejects wrong-asset, replayed, malformed, or out-of-range commands locally. It starts at bounded PWM 120, enforces `MAX_PWM=200`, ramps gradually, and uses a three-second command watchdog.
 6. The Arduino emits an ACK or NACK. The bridge posts it to `POST /api/actuator/ack`.
 7. ARES records dispatch/application status, but later RPM telemetry remains the authoritative physical verification.
 
-Because the current Arduino profile does not provide temperature, current, or calibrated vibration amplitude, the existing deterministic twin may classify a physical actuation as `UNPREDICTABLE`. In that case ARES requires its existing approval path before the command is queued; Phase 4 does not bypass that policy.
+The physical twin validates RPM freshness, the 300-1800 RPM envelope, 500 RPM command steps, and qualitative SW-420 event state. Temperature, current, load, and calibrated vibration remain unavailable.
 
-The firmware is in `hardware/arduino_motor_phase4/arduino_motor_phase4.ino`. It boots with PWM 0 and must be flashed before enabling actuator mode.
+The firmware is in `hardware/arduino_motor_phase4/arduino_motor_phase4.ino`. It boots through a watchdog-controlled PWM-120 baseline and must be flashed before enabling actuator mode.
 
 `analogWrite()` accepts 8-bit values from 0 to 255 on the Uno, so 200 is a valid duty-cycle value. It is not certification that this motor is safe at that duty cycle. The prototype has no motor current or temperature sensor and no motor datasheet in the repository. Validate motor current, gearbox load, L298N temperature, and maximum mechanical RPM on the bench before sustained use. ARES limits target RPM to 1800; the firmware additionally limits PWM to 200.
