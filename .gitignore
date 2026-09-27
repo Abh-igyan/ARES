@@ -3,5 +3,7 @@ node_modules/
 out/
 data/audit.jsonl
 .env.local
+.env.example
 *.tsbuildinfo
 next-env.d.ts
+edge_bridge/__pycache__/
