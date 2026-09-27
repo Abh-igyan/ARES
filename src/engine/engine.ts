@@ -270,8 +270,9 @@ export class AresEngine {
 
   /** ACK boundary for the physical bridge. Telemetry remains the source of physical outcome. */
   acceptActuatorAck(raw: unknown) {
-    if (!(this.adapter instanceof PhysicalArduinoAssetAdapter)) return { ok: false as const, reason: 'actuator ACKs require physical asset mode' };
-    const result = this.adapter.acceptActuatorAck(raw);
+    const adapter = this.adapter as PhysicalArduinoAssetAdapter;
+    if (this.adapter.mode !== 'HARDWARE_IN_THE_LOOP' || typeof adapter.acceptActuatorAck !== 'function') return { ok: false as const, reason: 'actuator ACKs require physical asset mode' };
+    const result = adapter.acceptActuatorAck(raw);
     if (!result.ok) {
       this.audit.append(this.t, 'ACTUATOR_ACK', `Rejected actuator ACK: ${result.reason}`);
       return result;

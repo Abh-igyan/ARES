@@ -72,6 +72,7 @@ function Chart({ spec, snap }: { spec: (typeof MAIN_SPECS)[number]; snap: Engine
 
 export default function TelemetryCharts({ snap }: { snap: EngineSnapshot }) {
   const tel = snap.asset.telemetry;
+  const freshness = Number.isFinite(snap.asset.freshness_s) ? snap.asset.freshness_s : undefined;
   const physical = tel?.telemetry_profile === 'arduino_ir_sw420';
   const specs = physical ? PHYSICAL_SPECS : MAIN_SPECS;
   return (
@@ -116,7 +117,7 @@ export default function TelemetryCharts({ snap }: { snap: EngineSnapshot }) {
         )}
         <div className="metric-chip">
           <div className="mc-lbl">Freshness</div>
-          <div className="mc-val">{snap.asset.freshness_s.toFixed(2)} <span className="mc-unit">s</span></div>
+          <div className="mc-val">{freshness === undefined ? '-' : freshness.toFixed(2)} <span className="mc-unit">s</span></div>
         </div>
         <div className="metric-chip">
           <div className="mc-lbl">Anomaly Score</div>

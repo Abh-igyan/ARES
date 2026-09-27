@@ -91,6 +91,10 @@ class BackendError(RuntimeError):
     pass
 
 
+class BackendConfigurationError(BackendError):
+    pass
+
+
 def parse_arduino_line(line: str) -> Optional[ArduinoReading]:
     """Parse one existing firmware line; startup/status lines are ignored."""
 
@@ -233,6 +237,9 @@ class EdgeBridge:
                 if response.status >= 300:
                     raise BackendError(f"ARES rejected actuator heartbeat with HTTP {response.status}")
         except error.HTTPError as exc:
+            if exc.code == 409:
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+                raise BackendConfigurationError(f"ARES is not in physical mode: {detail}") from exc
             raise BackendError(f"ARES rejected actuator heartbeat with HTTP {exc.code}") from exc
         except error.URLError as exc:
             raise BackendError(f"ARES backend unavailable posting actuator heartbeat: {exc.reason}") from exc
@@ -263,6 +270,8 @@ class EdgeBridge:
     def run_session(self) -> None:
         if serial is None:
             raise RuntimeError("pyserial is required; install edge_bridge/requirements.txt")
+        # Confirm the backend is in physical mode before opening the serial port.
+        self.post_heartbeat()
         LOG.info("Opening Arduino serial port %s at %s baud", self.config.serial_port, self.config.baud_rate)
         with serial.Serial(self.config.serial_port, self.config.baud_rate, timeout=1) as port:
             LOG.info("Arduino serial connection established")
@@ -293,6 +302,8 @@ class EdgeBridge:
             except KeyboardInterrupt:
                 self.stop()
             except Exception as exc:  # serial and backend failures share reconnect behavior
+                if isinstance(exc, BackendConfigurationError):
+                    LOG.error("edge bridge configuration error: %s; set ASSET_MODE=physical and restart ARES", exc)
                 LOG.warning("edge bridge connection failed: %s; retrying in %.1fs", exc, self.config.reconnect_delay_s)
                 if not self._stop:
                     time.sleep(self.config.reconnect_delay_s)
