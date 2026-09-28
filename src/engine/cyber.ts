@@ -1,22 +1,23 @@
-import { createHmac } from 'node:crypto';
-import { ASSET_ID, AUTHORIZED_SOURCES, ENVELOPE, SIGNING_KEY } from './config';
+import { ASSET_ID, AUTHORIZED_SOURCES, ENVELOPE } from './config';
+import { safeEqual } from './secrets';
 import type { Command, TrustAssessment } from './types';
 import { signControlIntent, type ControlIntent } from '../control_source/protocol';
 
-export function sign(c: Pick<Command, 'command_id' | 'asset_id' | 'target_rpm' | 'source' | 'sequence'> & Partial<Pick<Command, 'timestamp' | 'intent_type'>>): string {
-  if (c.timestamp && c.intent_type) {
-    return signControlIntent({
-      intent_id: c.command_id,
-      asset_id: c.asset_id,
-      intent_type: c.intent_type,
-      target_rpm: c.target_rpm,
-      source: c.source,
-      channel: 'remote',
-      sequence: c.sequence,
-      timestamp: c.timestamp,
-    });
-  }
-  return createHmac('sha256', SIGNING_KEY).update(`${c.command_id}|${c.target_rpm}|${c.source}|${c.sequence}`).digest('hex').slice(0, 16);
+/**
+ * Every command in ARES is signed with the control-intent canonical form. The
+ * legacy short-form signature was removed so there is exactly one signing path.
+ */
+export function sign(c: Pick<Command, 'command_id' | 'asset_id' | 'target_rpm' | 'source' | 'sequence' | 'channel'> & Partial<Pick<Command, 'timestamp' | 'intent_type'>>): string {
+  return signControlIntent({
+    intent_id: c.command_id,
+    asset_id: c.asset_id,
+    intent_type: c.intent_type ?? 'SET_RPM',
+    target_rpm: c.target_rpm,
+    source: c.source,
+    channel: c.channel,
+    sequence: c.sequence,
+    timestamp: c.timestamp ?? '',
+  });
 }
 
 export interface Tamper {
@@ -70,6 +71,7 @@ export class CommandChannel {
       t: nowT,
       timestamp: intent.timestamp,
       intent_type: intent.intent_type,
+      key_id: intent.key_id,
     };
     return { command, trust: this.assess(command, nowT, remoteIsolated, true) };
   }
@@ -78,16 +80,23 @@ export class CommandChannel {
     const checks: TrustAssessment['checks'] = [];
     const journaled = this.journal.get(cmd.command_id);
 
+    const sourceOk = AUTHORIZED_SOURCES.includes(cmd.source);
     checks.push({
       name: 'source_identity',
-      passed: AUTHORIZED_SOURCES.includes(cmd.source),
-      detail: AUTHORIZED_SOURCES.includes(cmd.source) ? `source ${cmd.source} is authorized` : `source "${cmd.source}" is not an authorized command source`,
+      passed: sourceOk,
+      detail: sourceOk ? `source ${cmd.source} is authorized` : `source "${String(cmd.source).slice(0, 40)}" is not an authorized command source`,
     });
-    const sigOk = sign(cmd) === cmd.signature;
+    const assetOk = cmd.asset_id === ASSET_ID;
+    checks.push({
+      name: 'asset_identity',
+      passed: assetOk,
+      detail: assetOk ? `asset ${ASSET_ID} matches` : `intent targets ${String(cmd.asset_id).slice(0, 40)}, expected ${ASSET_ID}`,
+    });
+    const sigOk = safeEqual(sign(cmd), cmd.signature);
     checks.push({
       name: 'message_integrity',
       passed: sigOk,
-      detail: sigOk ? 'HMAC signature valid' : 'HMAC signature does not match payload (modified in transit)',
+      detail: sigOk ? 'HMAC signature valid (covers target, source, channel, sequence, timestamp)' : 'HMAC signature does not match payload (modified in transit or unknown key)',
     });
     const journalOk = external
       ? !!cmd.timestamp && !!cmd.intent_type && sigOk
@@ -106,20 +115,22 @@ export class CommandChannel {
         : 'command id not found in operator journal',
     });
     const lastSeen = this.lastSeenSeq.get(cmd.source) ?? 0;
-    const seqOk = cmd.sequence > lastSeen;
-    checks.push({ name: 'sequence', passed: seqOk, detail: seqOk ? `sequence ${cmd.sequence} is fresh` : `sequence ${cmd.sequence} replayed` });
+    const seqOk = Number.isFinite(cmd.sequence) && cmd.sequence > lastSeen;
+    checks.push({ name: 'sequence', passed: seqOk, detail: seqOk ? `sequence ${cmd.sequence} is fresh` : `sequence ${cmd.sequence} replayed (last accepted ${lastSeen})` });
     const ageS = cmd.timestamp ? (Date.now() - Date.parse(cmd.timestamp)) / 1000 : nowT - cmd.t;
     const fresh = Number.isFinite(ageS) && ageS >= -2 && ageS <= 2;
-    checks.push({ name: 'timestamp_freshness', passed: fresh, detail: fresh ? 'timestamp fresh' : `command is ${(nowT - cmd.t).toFixed(1)} s old` });
+    checks.push({ name: 'timestamp_freshness', passed: fresh, detail: fresh ? 'timestamp fresh' : `command is ${Number.isFinite(ageS) ? ageS.toFixed(1) : '?'} s old` });
     const remoteOk = !(remoteIsolated && cmd.channel === 'remote');
     checks.push({ name: 'remote_access', passed: remoteOk, detail: remoteOk ? 'channel permitted' : 'remote control is isolated' });
 
     const inEnvelope = cmd.target_rpm >= ENVELOPE.rpm_min && cmd.target_rpm <= ENVELOPE.rpm_max;
     checks.push({ name: 'operating_envelope', passed: inEnvelope, detail: inEnvelope ? 'requested rpm is inside operating envelope' : `requested ${cmd.target_rpm} rpm is outside operating envelope ${ENVELOPE.rpm_min}-${ENVELOPE.rpm_max}` });
-    const priority = ['message_integrity', 'provenance_journal', 'source_identity', 'sequence', 'timestamp_freshness', 'operating_envelope', 'remote_access'];
+    const priority = ['message_integrity', 'provenance_journal', 'source_identity', 'asset_identity', 'sequence', 'timestamp_freshness', 'operating_envelope', 'remote_access'];
     checks.sort((a, b) => priority.indexOf(a.name) - priority.indexOf(b.name));
     const flags = checks.filter((c) => !c.passed).map((c) => c.detail);
-    if (seqOk) this.lastSeenSeq.set(cmd.source, cmd.sequence);
+    // Anti-replay state advances only for authenticated, fresh messages. An
+    // unauthenticated packet with a huge sequence must not lock out the real source.
+    if (seqOk && sigOk && sourceOk && assetOk && fresh) this.lastSeenSeq.set(cmd.source, cmd.sequence);
 
     const passed = checks.filter((c) => c.passed).length;
     return {

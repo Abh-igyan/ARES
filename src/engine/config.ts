@@ -84,4 +84,10 @@ export const ACTION_ALLOWLIST: ActionType[] = [
 export const ACTUATING: ActionType[] = ['REDUCE_RPM', 'CLAMP_RPM', 'APPLY_COMMAND', 'ENTER_SAFE_MODE', 'STOP_SIMULATED_ASSET'];
 
 export const AUTHORIZED_SOURCES = ['operator_console', 'local_hmi', 'scada_plc_simulator'];
-export const SIGNING_KEY = process.env.ARES_CONTROL_SIGNING_KEY?.trim() || 'ares-demo-shared-secret';
+/** Physical telemetry is only accepted from this edge source id. */
+export const EDGE_SOURCE_ID = process.env.EDGE_SOURCE_ID?.trim() || 'arduino-edge-01';
+/** Accepted clock skew between the edge host timestamp and ARES for physical telemetry. */
+export const PHYSICAL_TELEMETRY_MAX_SKEW_MS = Number(process.env.PHYSICAL_TELEMETRY_MAX_SKEW_MS || 5000);
+/** Actuator command lifetime before the bridge must have collected it. */
+export const ACTUATOR_COMMAND_TTL_MS = 3000;
+export const ACTUATOR_QUEUE_MAX = 20;
