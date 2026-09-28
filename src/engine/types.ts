@@ -103,6 +103,7 @@ export interface Command {
   t: number;
   timestamp?: string;
   intent_type?: 'SET_RPM';
+  key_id?: string;
 }
 
 export type EnforcementDecision = 'ALLOW' | 'REJECT' | 'CONSTRAIN' | 'SAFE_STATE' | 'PENDING_APPROVAL';
@@ -111,8 +112,16 @@ export interface CommandRecord {
   command: Command;
   issued?: { target_rpm: number; source: string }; // what the operator console journaled
   trust: TrustAssessment;
-  status: 'PENDING' | 'DISPATCHED' | 'APPLIED' | 'REJECTED' | 'QUARANTINED' | 'CLAMPED';
+  /**
+   * DISPATCHED = queued for the edge bridge; ACKED = the Arduino accepted the
+   * command (not proof the motor reached the target); APPLIED = telemetry
+   * verification confirmed the physical outcome; EXPIRED = never collected by
+   * the bridge before expires_at.
+   */
+  status: 'PENDING' | 'DISPATCHED' | 'ACKED' | 'APPLIED' | 'REJECTED' | 'QUARANTINED' | 'CLAMPED' | 'EXPIRED';
   applied_rpm?: number;
+  ack?: { type: 'ACK' | 'NACK'; status: string; reason?: string; target_rpm?: number; at: string };
+  operator?: string;
   ground_truth_unsafe: boolean;
   enforcement_decision?: EnforcementDecision;
   verification?: Verification;
@@ -242,12 +251,41 @@ export interface Incident {
 export interface AuditEvent {
   event_id: string;
   t: number;
+  /** Wall-clock time the record was written. */
   timestamp: string;
+  /** Engine simulation clock mapped onto wall time (kept for scenario replays). */
+  sim_timestamp: string;
   incident_id?: string;
   asset_id: string;
   stage: string;
   summary: string;
   data?: unknown;
+  prev_hash: string;
+  hash: string;
+  chain_id: string;
+}
+
+export type SecurityEventKind =
+  | 'INTENT_REJECTED'
+  | 'TELEMETRY_REJECTED'
+  | 'ACK_REJECTED'
+  | 'UNAUTHENTICATED_REQUEST'
+  | 'COMMAND_EXPIRED'
+  | 'BRIDGE_NACK'
+  | 'DEMO_KEY_IN_USE'
+  | 'ENGINE_FAULT'
+  | 'SAFE_STATE_UNCONFIRMED';
+
+export interface SecurityEvent {
+  kind: SecurityEventKind;
+  t: number;
+  timestamp: string;
+  summary: string;
+  /** Which check failed, when known (e.g. message_integrity, bearer_token). */
+  failed_check?: string;
+  audit_event_id?: string;
+  /** What happened at the actuator as a result. Always 'none' for rejected input. */
+  actuator_outcome: 'none' | 'safe_state_requested' | 'command_dropped';
 }
 
 export interface LearningEntry {

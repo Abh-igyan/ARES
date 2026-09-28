@@ -19,7 +19,7 @@
 
 ### 0:00 to 0:40 · Hook
 
-- Point at the pipeline strip: SENSE, REASON, VALIDATE, ACT, VERIFY, LEARN.
+- Point at the pipeline strip: Sense, Diagnose, Validate, Approve, Execute, Verify. It lights the stage the engine actually reached, for incidents and for plain SCADA commands.
 - Say: "An AI anomaly detector can tell you something is wrong. It cannot tell you whether the command it wants to send is safe, whether the data is real, or whether the fix worked. ARES is that missing layer, and it runs on the edge."
 - Point at the header chips: tick p95 under 1 ms, heap about 40 MB. "This is the whole decision loop running locally."
 
@@ -56,9 +56,17 @@
 ### 4:30 to 5:20 · Scenario E, the case rules cannot catch
 
 - Click **E Unsafe setpoint**.
-- "This time the command is genuine and signed, and 1900 rpm is inside the 2000 rpm envelope. A rules-only system lets it through."
-- Twin UNSAFE: "settles at 92.6 °C". ARES proposes CLAMP_RPM 1700, verdict SAFE WITH CONSTRAINTS, policy ALLOW WITH CONSTRAINTS.
-- Say: "The operator's intent is respected inside physics. This is what the digital twin adds over rules."
+- "This time the command is genuine and signed, but 1900 rpm is above the 1800 rpm physical envelope of this motor."
+- Trust check `operating_envelope` fails, the command is rejected before actuation and the asset stays at its current speed.
+- Say: "Authenticated is not the same as safe. The envelope is enforced at the trust gate, the policy engine, the executor, the bridge and the Arduino, independently."
+
+### Cyber attack demonstrations (any time, 60 seconds)
+
+- Scroll to **Cyber attack demonstrations**. Each button sends the exact message a specific attacker would send.
+- Click **Tampered channel**: a validly signed intent whose `channel` was flipped to `local` to dodge remote isolation. `message_integrity` fails because the channel is signed.
+- Click **Forged ACK (no token)**: HTTP 401, `UNAUTHENTICATED_REQUEST` in the list, actuator outcome `none`.
+- Click **Replayed sequence** then **Stale intent**. Point at the counters and the audit event ids.
+- Say: "Every rejection is a SECURITY audit record in a hash chain. The chain status is on the right; if a record is edited it says BROKEN."
 
 ### 5:20 to 6:00 · Scenario D, sensor spoofing (only if time allows)
 

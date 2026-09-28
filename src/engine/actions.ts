@@ -21,11 +21,13 @@ export interface CandidateContext {
  * later fault observation can request the next reduction if needed.
  */
 export function physicalRecoveryTarget(currentRpm: number): number {
-  const factorTarget = Math.max(
-    ENVELOPE.physical_recovery_min_rpm,
-    Math.round((currentRpm * ENVELOPE.physical_recovery_factor) / 100) * 100,
-  );
-  return Math.max(ENVELOPE.physical_recovery_min_rpm, currentRpm - ENVELOPE.rpm_step_max, factorTarget);
+  const current = Number.isFinite(currentRpm) ? currentRpm : ENVELOPE.rpm_max;
+  const floor = Math.max(ENVELOPE.rpm_min, ENVELOPE.physical_recovery_min_rpm);
+  const factor = Number.isFinite(ENVELOPE.physical_recovery_factor) && ENVELOPE.physical_recovery_factor > 0 && ENVELOPE.physical_recovery_factor < 1 ? ENVELOPE.physical_recovery_factor : 0.6;
+  const factorTarget = Math.max(floor, Math.round((current * factor) / 100) * 100);
+  const target = Math.max(floor, current - ENVELOPE.rpm_step_max, factorTarget);
+  // A recovery target is never allowed above the envelope, even if telemetry claims an over-envelope speed.
+  return Math.min(target, ENVELOPE.rpm_max);
 }
 
 /** FR-06: candidates come only from a bounded vocabulary with typed parameters. Never free text. */

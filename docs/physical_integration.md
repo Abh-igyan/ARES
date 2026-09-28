@@ -69,9 +69,17 @@ EDGE_SERIAL_PORT=COM3
 EDGE_BAUD_RATE=115200
 ARES_BACKEND_URL=http://127.0.0.1:3210
 EDGE_SOURCE_ID=arduino-edge-01
+ARES_EDGE_SIGNING_KEY=<random 32 bytes hex, same on both sides>
+ARES_EDGE_API_TOKEN=<random 32 bytes hex, same on both sides>
+ARES_CONTROL_SIGNING_KEY=<random 32 bytes hex, shared with the SCADA source>
+PHYSICAL_TELEMETRY_MAX_SKEW_MS=5000
 ```
 
-The backend default is `simulated`. The bridge defaults to `COM3`; set the actual port before starting it. The bridge reconnects after serial or backend transport failures using `EDGE_RECONNECT_DELAY_S`.
+The backend default is `simulated`. The bridge defaults to `COM3`; set the actual port before starting it. The bridge reconnects after serial or backend transport failures using `EDGE_RECONNECT_DELAY_S`. In physical mode ARES refuses actuation until `ARES_EDGE_SIGNING_KEY` and `ARES_EDGE_API_TOKEN` are configured (fail closed); the dashboard security panel lists which secrets are still demo fallbacks.
+
+## Safe state and command lifecycle
+
+`stop()` and `enterSafeMode()` queue a signed `SAFE_STATE` command with target 0. The bridge and the Arduino accept it regardless of the envelope and step rules because de-energising is always the safe direction; the physical twin records the constraint `fail_safe_direction`. A queued command is `DISPATCHED`; a bridge-signed Arduino ACK makes it `ACKED`; only telemetry verification makes it `APPLIED`. Commands the bridge never collects within 3 s become `EXPIRED` and are skipped. The firmware must be re-flashed for `SAFE_STATE` and the `EVENT: RPM_SENSOR_LOST` guard.
 
 ## Verification
 

@@ -28,8 +28,8 @@ export default function ScenarioBar({ snap, onBusy }: { snap?: EngineSnapshot; o
 
   const runScada = async (target: number, compromised: 'none' | 'unsafe' = 'none') => {
     const response = await fetch('/api/control-source', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target_rpm: target, compromised }) });
-    const body = await response.json() as { ok?: boolean; error?: string; decision?: string };
-    onBusy?.(body.ok ? `SCADA ${target} rpm: ${body.decision ?? 'submitted'}` : `Error: ${body.error ?? 'SCADA request failed'}`);
+    const body = await response.json() as { ok?: boolean; error?: string; decision?: string; status?: string };
+    onBusy?.(body.ok ? `SCADA ${target} rpm: ${body.decision ?? 'submitted'} (${body.status ?? ''})` : `Error: ${body.error ?? 'SCADA request failed'}`);
   };
 
   const handleRunScenario = () => {

@@ -2,35 +2,42 @@
 
 import type { EngineSnapshot } from '@/engine/engine';
 
-const STAGES = [
-  { s: 'SENSE', x: 'telemetry · commands · trust' },
-  { s: 'REASON', x: 'detection · diagnosis' },
-  { s: 'VALIDATE', x: 'policy · digital twin' },
-  { s: 'ACT', x: 'bounded execution' },
-  { s: 'VERIFY', x: 'observed vs predicted' },
-  { s: 'LEARN', x: 'outcome memory · audit' },
-];
 const DISPLAY_STAGES = ['Sense', 'Diagnose', 'Validate', 'Approve', 'Execute', 'Verify'];
 
+/**
+ * Lights the enforcement stage the engine actually reached. For an incident
+ * this is the incident stage; for a direct command (the normal SCADA path) it
+ * is the last stage recorded by the engine, so the strip is never cosmetic.
+ */
 export default function PipelineStrip({ snap }: { snap: EngineSnapshot }) {
-  const idx = snap.active ? STAGES.findIndex((x) => x.s === snap.stage) : -1;
-  let activeDisplayIndex = -1;
-  if (!snap.active) {
-    activeDisplayIndex = 0; // Sense
-  } else {
+  let activeDisplayIndex = 0;
+  let detail = 'idle: sensing telemetry';
+  const recentDirect = snap.lastPipeline && snap.t - snap.lastPipeline.t < 12;
+  if (snap.active) {
     switch (snap.stage) {
       case 'SENSE': activeDisplayIndex = 0; break;
-      case 'REASON': activeDisplayIndex = 1; break; // Diagnose
+      case 'REASON': activeDisplayIndex = 1; break;
       case 'VALIDATE': activeDisplayIndex = 2; break;
       case 'APPROVE': activeDisplayIndex = 3; break;
       case 'ACT': activeDisplayIndex = snap.pendingApproval ? 3 : 4; break;
       case 'VERIFY': activeDisplayIndex = 5; break;
       default: activeDisplayIndex = 5;
     }
+    detail = `${snap.active.incident_id}: ${snap.active.phase.toLowerCase()}`;
+  } else if (recentDirect && snap.lastPipeline) {
+    switch (snap.lastPipeline.stage) {
+      case 'SENSE': activeDisplayIndex = 0; break;
+      case 'VALIDATE': activeDisplayIndex = 2; break;
+      case 'APPROVE': activeDisplayIndex = 3; break;
+      case 'ACT': activeDisplayIndex = 4; break;
+      case 'VERIFY': activeDisplayIndex = 5; break;
+      default: activeDisplayIndex = 0;
+    }
+    detail = snap.lastPipeline.detail;
   }
 
   return (
-    <div className="pipeline-compact">
+    <div className="pipeline-compact" title={detail}>
       {DISPLAY_STAGES.map((label, i) => {
         const stateClass = i === activeDisplayIndex ? 'pl-active' : i < activeDisplayIndex ? 'pl-done' : 'pl-pending';
         return (
@@ -40,6 +47,7 @@ export default function PipelineStrip({ snap }: { snap: EngineSnapshot }) {
           </div>
         );
       })}
+      <span className="pl-detail mono">{detail}</span>
     </div>
   );
 }

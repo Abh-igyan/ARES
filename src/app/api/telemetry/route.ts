@@ -1,4 +1,5 @@
 import { getEngine } from '@/engine/engine';
+import { requireEdgeAuth } from '../_edgeAuth';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -6,10 +7,12 @@ export const runtime = 'nodejs';
 /**
  * External edge telemetry ingress.
  *
- * The route only hands the packet to the configured adapter. Schema checks,
- * sequence checks, and audit entries stay inside the ARES engine boundary.
+ * Only the registered edge bridge (bearer token) may post. Schema, source,
+ * timestamp, sequence checks and audit entries stay inside the ARES engine.
  */
 export async function POST(req: Request) {
+  const denied = requireEdgeAuth(req, '/api/telemetry');
+  if (denied) return denied;
   let body: unknown;
   try {
     body = await req.json();

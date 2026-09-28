@@ -7,6 +7,7 @@ import AssetStatus from '@/components/AssetStatus';
 import AuditTimeline from '@/components/AuditTimeline';
 import BaselinePanel from '@/components/BaselinePanel';
 import CommandPanel from '@/components/CommandPanel';
+import CyberAttackPanel from '@/components/CyberAttackPanel';
 import DecisionCard from '@/components/DecisionCard';
 import ExecutionTimeline from '@/components/ExecutionTimeline';
 import IncidentPanel from '@/components/IncidentPanel';
@@ -88,8 +89,11 @@ export default function Dashboard() {
             
             <div className="layout-right stack">
               <DecisionCard inc={inc} pending={!!snap.pendingApproval} onMsg={toast} />
+              <CommandPanel snap={snap} />
             </div>
           </div>
+
+          <CyberAttackPanel snap={snap} />
 
           <div className="drawer-container">
             <button className="drawer-header" onClick={() => setShowDrawer(!showDrawer)}>
@@ -99,7 +103,6 @@ export default function Dashboard() {
             {showDrawer && (
               <div className="drawer-content stack">
                 <div className="grid-main">
-                  <CommandPanel snap={snap} />
                   <AssetStatus snap={snap} />
                 </div>
                 <div className="grid-main" style={{gridTemplateColumns: '1fr 1fr'}}>

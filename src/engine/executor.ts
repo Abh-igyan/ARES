@@ -63,10 +63,12 @@ export class Executor {
           : { status: 'EXECUTED', detail: `Setpoint -> ${target} rpm` };
       case 'ENTER_SAFE_MODE':
         this.adapter.enterSafeMode(ENVELOPE.rpm_min);
-        return { status: 'EXECUTED', detail: `Safe mode: setpoint ${ENVELOPE.rpm_min} rpm, remote control isolated` };
+        return this.adapter.mode === 'HARDWARE_IN_THE_LOOP'
+          ? { status: 'QUEUED', detail: 'Safe state (stop) queued for edge ACK; remote control isolated; awaiting telemetry confirmation' }
+          : { status: 'EXECUTED', detail: `Safe mode: setpoint ${ENVELOPE.rpm_min} rpm, remote control isolated` };
       case 'STOP_SIMULATED_ASSET':
         this.adapter.stop();
-        return { status: 'EXECUTED', detail: 'Asset stopped' };
+        return this.adapter.mode === 'HARDWARE_IN_THE_LOOP' ? { status: 'QUEUED', detail: 'Stop queued for edge ACK' } : { status: 'EXECUTED', detail: 'Asset stopped' };
       case 'REJECT_COMMAND':
         if (command) command.status = 'REJECTED';
         return { status: 'EXECUTED', detail: `Command ${a.parameters.command_id} discarded before reaching actuator` };

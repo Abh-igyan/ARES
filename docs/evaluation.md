@@ -10,6 +10,8 @@ Reproduce with `npm run evaluate`. Raw results are in `data/evaluation.json`.
 - **ARES** is the full pipeline. Pipeline stages run one tick (0.25 s) apart. The harness answers approval requests after 3 s.
 - Safety metrics use hidden simulator ground truth that ARES never reads. "Unsafe command" means tampered, above the rpm envelope, or thermally unsafe at steady state.
 
+> **Stale as of 2026-09-28.** These numbers were measured before the envelope was reduced to 1800 rpm and before security increment 1. Scenario E is now a trust-gate REJECT (no CLAMP to 1700). Re-run `npm run evaluate` before quoting figures.
+
 ## Results (10 seeds, measured 2026-09-16)
 
 | Scenario | System | Unsafe cmds reached motor | Time outside envelope (s) | Peak true temp °C | Peak rpm |

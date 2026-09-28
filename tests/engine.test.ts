@@ -161,7 +161,7 @@ describe('physical Arduino adapter', () => {
   const packet = (sequence_number: number) => ({
     event_id: `TEL-${sequence_number}`,
     asset_id: ASSET_ID,
-    timestamp: '2026-09-25T10:36:00.000Z',
+    timestamp: new Date().toISOString(), // physical packets must be fresh (clock-skew check)
     sequence_number,
     rpm: 1560,
     rpm_pulses: 26,
