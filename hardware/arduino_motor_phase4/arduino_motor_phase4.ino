@@ -1,9 +1,24 @@
-// ARES Phase 4 physical motor node.
+// ARES Phase 4 physical motor node (security increment 1).
 // Arduino Uno + L298N + LM393 IR + SW-420.
+//
 // The USB bridge sends bounded JSON commands; telemetry remains compatible with
-// the existing Python parser. PWM is deliberately stopped at boot until ARES
-// sends an accepted SET_RPM command. The bridge then refreshes that command's
-// lease with KEEPALIVE messages; losing the bridge still trips the watchdog.
+// the existing Python parser.
+//
+// Boot behaviour: the node runs a bounded PWM-120 baseline for at most
+// COMMAND_WATCHDOG_MS after power-up so the bench operator can see the motor is
+// alive, then the watchdog stops it until ARES sends an accepted SET_RPM. The
+// bridge refreshes that command's lease with KEEPALIVE messages; losing the
+// bridge still trips the watchdog.
+//
+// Local safety checks (no clock, no crypto on this MCU; those live in the bridge):
+//   * asset id, command type, strictly increasing sequence, 300-1800 rpm envelope;
+//   * SAFE_STATE (target 0) is the only command allowed below the envelope and
+//     is always accepted when its sequence is fresh: stopping is the safe direction;
+//   * RPM sensor plausibility: if a target is active and PWM is high but no IR
+//     pulse has been seen for SENSOR_LOSS_MS, the node stops and emits
+//     "EVENT: RPM_SENSOR_LOST" so the bridge can report it (prevents open-loop
+//     runaway to MAX_PWM when the sensor fails);
+//   * KEEPALIVE can only extend the lease of the exact accepted command.
 
 #include <Arduino.h>
 
@@ -21,11 +36,15 @@ const int PWM_STEP = 5;
 const unsigned long COMMAND_WATCHDOG_MS = 3000;
 const unsigned long MIN_PULSE_INTERVAL_US = 5000;
 const unsigned long VIBRATION_DEBOUNCE_US = 2000;
+const unsigned long SENSOR_LOSS_MS = 2000;
+const int SENSOR_LOSS_PWM_THRESHOLD = 100;
+const char *ASSET_ID = "MOTOR-01";
 
 volatile unsigned long rpmPulses = 0;
 volatile unsigned long vibrationEvents = 0;
 volatile unsigned long lastRpmPulseTime = 0;
 volatile unsigned long lastVibrationTime = 0;
+volatile unsigned long lastRpmPulseMillis = 0;
 
 long targetRpm = 0;
 long measuredRpm = 0;
@@ -35,6 +54,7 @@ unsigned long lastCommandSequence = 0;
 unsigned long lastMeasurement = 0;
 unsigned long lastControl = 0;
 bool bootBaseline = true;
+bool sensorLossLatched = false;
 String lineBuffer;
 String lastCommandId;
 
@@ -43,6 +63,7 @@ void rpmISR() {
   if (now - lastRpmPulseTime >= MIN_PULSE_INTERVAL_US) {
     rpmPulses++;
     lastRpmPulseTime = now;
+    lastRpmPulseMillis = millis();
   }
 }
 
@@ -70,7 +91,9 @@ void ack(const String &type, const String &commandId, unsigned long sequence, co
   Serial.print(type);
   Serial.print("\",\"command_id\":\"");
   Serial.print(commandId);
-  Serial.print("\",\"asset_id\":\"MOTOR-01\",\"sequence\":");
+  Serial.print("\",\"asset_id\":\"");
+  Serial.print(ASSET_ID);
+  Serial.print("\",\"sequence\":");
   Serial.print(sequence);
   Serial.print(",\"status\":\"");
   Serial.print(status);
@@ -83,6 +106,15 @@ void ack(const String &type, const String &commandId, unsigned long sequence, co
   Serial.println("\",\"timestamp\":\"arduino\"}");
 }
 
+void stopMotor(const char *event) {
+  targetRpm = 0;
+  bootBaseline = false;
+  if (event != NULL) {
+    Serial.print("EVENT: ");
+    Serial.println(event);
+  }
+}
+
 void handleCommand(const String &json) {
   String type = field(json, "command");
   String commandId = field(json, "command_id");
@@ -93,7 +125,7 @@ void handleCommand(const String &json) {
   if (type == "KEEPALIVE") {
     // A keepalive can only extend the lease of the exact command already
     // accepted by this Arduino. It cannot change the target or sequence.
-    if (commandId.length() == 0 || assetId != "MOTOR-01" ||
+    if (commandId.length() == 0 || assetId != ASSET_ID ||
         commandId != lastCommandId || sequence != (long)lastCommandSequence ||
         requested != targetRpm || targetRpm <= 0) {
       ack("NACK", commandId, sequence, "REJECTED", "INVALID_KEEPALIVE");
@@ -104,12 +136,28 @@ void handleCommand(const String &json) {
     return;
   }
 
-  if (type != "SET_RPM" || commandId.length() == 0 || assetId != "MOTOR-01") {
+  if (commandId.length() == 0 || assetId != ASSET_ID) {
     ack("NACK", commandId, sequence, "REJECTED", "INVALID_COMMAND");
     return;
   }
   if (sequence <= (long)lastCommandSequence) {
     ack("NACK", commandId, sequence, "REJECTED", "REPLAYED_SEQUENCE");
+    return;
+  }
+
+  if (type == "SAFE_STATE") {
+    // Always accepted with a fresh sequence: de-energising is the safe direction.
+    stopMotor(NULL);
+    lastCommandSequence = sequence;
+    lastCommandId = commandId;
+    lastCommandMillis = millis();
+    sensorLossLatched = false;
+    ack("ACK", commandId, sequence, "ACCEPTED", "SAFE_STATE_APPLIED");
+    return;
+  }
+
+  if (type != "SET_RPM") {
+    ack("NACK", commandId, sequence, "REJECTED", "INVALID_COMMAND");
     return;
   }
   if (requested < MIN_RPM || requested > MAX_RPM) {
@@ -119,9 +167,11 @@ void handleCommand(const String &json) {
 
   targetRpm = requested;
   bootBaseline = false;
+  sensorLossLatched = false;
   lastCommandSequence = sequence;
   lastCommandId = commandId;
   lastCommandMillis = millis();
+  lastRpmPulseMillis = millis();  // give the sensor a fresh SENSOR_LOSS_MS window after each command
   ack("ACK", commandId, sequence, "ACCEPTED", "COMMAND_ACCEPTED");
 }
 
@@ -139,8 +189,21 @@ void readCommands() {
 
 void safeWatchdog() {
   if ((bootBaseline || targetRpm > 0) && millis() - lastCommandMillis > COMMAND_WATCHDOG_MS) {
-    targetRpm = 0;
-    bootBaseline = false;
+    stopMotor("COMMAND_WATCHDOG");
+  }
+}
+
+void sensorPlausibility() {
+  // Closed-loop runaway guard: a live target with high PWM but no IR pulses means
+  // the speed feedback is gone. Stop rather than ramp to MAX_PWM.
+  if (targetRpm > 0 && pwmValue >= SENSOR_LOSS_PWM_THRESHOLD && !sensorLossLatched) {
+    noInterrupts();
+    unsigned long lastPulse = lastRpmPulseMillis;
+    interrupts();
+    if (millis() - lastPulse > SENSOR_LOSS_MS) {
+      sensorLossLatched = true;
+      stopMotor("RPM_SENSOR_LOST");
+    }
   }
 }
 
@@ -167,16 +230,18 @@ void setup() {
   analogWrite(ENA, 0);
   pwmValue = 0;
   lastCommandMillis = millis();
+  lastRpmPulseMillis = millis();
   pinMode(IR_PIN, INPUT);
   pinMode(VIBRATION_PIN, INPUT);
   attachInterrupt(digitalPinToInterrupt(IR_PIN), rpmISR, FALLING);
   attachInterrupt(digitalPinToInterrupt(VIBRATION_PIN), vibrationISR, CHANGE);
-  Serial.println("ARES MOTOR NODE PHASE4 READY");
+  Serial.println("ARES MOTOR NODE PHASE4 READY (SEC1)");
 }
 
 void loop() {
   readCommands();
   safeWatchdog();
+  sensorPlausibility();
   controlMotor();
 
   if (millis() - lastMeasurement >= 1000) {
