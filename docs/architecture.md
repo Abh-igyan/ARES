@@ -22,7 +22,8 @@ flowchart TD
   OPGATE -->|approved| GRANT
   GRANT --> EXEC[Executor<br/>allowlist, bounds, expiry, dedupe]
   EXEC --> SIM
-  EXEC -. physical adapter is read-only .-> ARD
+  EXEC -->|signed SET_RPM / SAFE_STATE queue| ARD
+  ARD -->|signed ACK/NACK, bearer token| EXEC
   EXEC --> VER[Verification<br/>observed vs predicted]
   VER -->|failed| SAFE[Fail-safe SAFE_MODE]
   VER --> LEARN[Outcome memory]
@@ -61,7 +62,7 @@ The simulator adds sensor noise and hidden faults. The twin uses the same equati
 | ID | Rule | Effect |
 |---|---|---|
 | P01 | Action type not allowlisted | REJECT |
-| P02 | Setpoint above 2000 rpm | REJECT |
+| P02 | Setpoint above 1800 rpm | REJECT |
 | P03 | Setpoint below 300 rpm | REJECT |
 | P04 | Telemetry older than 1.5 s | DEFER |
 | P05 | Command failed trust | REJECT |
@@ -84,6 +85,8 @@ The FR-02 states and allowed transitions are in `stateMachine.ts`. Invalid trans
 The physical mode is selected with `ASSET_MODE=physical`. The Python bridge reads the Arduino USB serial port and posts to `/api/telemetry`; the backend never opens the serial port. The `PhysicalArduinoAssetAdapter` exposes the newest accepted packet to the same engine tick used by simulation and queues only policy-approved signed actuator commands. ARES, the bridge, and Arduino enforce 300-1800 RPM; ARES and the bridge enforce a 500 RPM command step; Arduino enforces PWM <= 200, gradual ramping, and a watchdog.
 
 The Arduino packet contains RPM, one-second IR pulse count, and qualitative SW-420 vibration events/sec. It does not contain temperature, current, load, or calibrated vibration amplitude. Profile-aware detection skips simulator-only physics residuals, while RPM envelope checks and all existing provenance, policy, audit, and dashboard paths remain active.
+
+Command lifecycle in physical mode: `DISPATCHED` (queued, signed, expires in 3 s) -> `ACKED` (Arduino accepted; bridge-signed ACK) -> `APPLIED` (telemetry verification confirmed the target) or `REJECTED` (bridge/Arduino NACK) or `EXPIRED`. Fail-safe uses `SAFE_STATE` (0 rpm), which the physical twin always accepts as the safe direction; `SAFE_MODE` is declared only after telemetry shows the motor below the envelope, otherwise the incident escalates with `SAFE_STATE_UNCONFIRMED`. The edge routes require the bridge bearer token, physical telemetry is accepted only from the registered `EDGE_SOURCE_ID` within a clock-skew window, and the audit log is a SHA-256 hash chain. See `docs/security_review_2026-09-28.md`.
 
 ## What is simulated
 
