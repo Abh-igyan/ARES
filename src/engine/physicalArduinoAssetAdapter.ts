@@ -78,7 +78,10 @@ export class PhysicalArduinoAssetAdapter implements AssetAdapter {
   private lastReceivedAt?: number;
   private remoteIsolated = false;
   private operatingMode: 'AUTO' | 'LOCAL' | 'SAFE_MODE' = 'LOCAL';
-  private actuatorSequence = 0;
+  // Start above sequences from an earlier in-memory backend instance. The
+  // Arduino protocol uses a signed 32-bit sequence field, so epoch seconds
+  // remain compatible with the Uno while avoiding restart collisions.
+  private actuatorSequence = Math.floor(Date.now() / 1000);
   private queue: QueuedActuatorCommand[] = [];
   private lastActuatorHeartbeatAt?: number;
   private readonly sourceId: string;

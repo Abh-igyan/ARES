@@ -210,6 +210,7 @@ describe('physical Arduino adapter', () => {
     const command = adapter.nextActuatorCommand();
     expect(command?.target_rpm).toBe(1200);
     expect(e.acceptActuatorAck({ protocol_version: 1, type: 'ACK', command_id: 'CMD-PHYSICAL', asset_id: ASSET_ID, sequence: command?.sequence, status: 'ACCEPTED', target_rpm: 1200, pwm: 120, timestamp: new Date().toISOString() }).ok).toBe(true);
+    expect(command?.sequence).toBeGreaterThan(1_000_000_000);
   });
 
   it('validates a normal physical SCADA command using RPM and qualitative events', () => {
