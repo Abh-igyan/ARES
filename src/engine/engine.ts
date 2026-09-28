@@ -17,6 +17,7 @@ import { SimulatedMotor } from './simulator';
 import { AssetStateMachine } from './stateMachine';
 import { DigitalTwin, type TwinContext } from './twin';
 import { getRuntimeConfig } from './runtimeConfig';
+import { allSecretStatus } from './secrets';
 import type {
   AssetState,
   CandidateAction,
@@ -26,6 +27,8 @@ import type {
   EvaluatedCandidate,
   Incident,
   PipelineStage,
+  SecurityEvent,
+  SecurityEventKind,
   Telemetry,
   TwinPoint,
 } from './types';
@@ -100,9 +103,26 @@ export class AresEngine {
   private verifyWindow: { telemetry: Telemetry; score: number }[] = [];
   private verifyPhysicalFaultEvents?: number;
   private pendingCommandVerification?: { record: CommandRecord; targetRpm?: number; startedT: number; until: number; preScore: number; twinTrajectory?: TwinPoint[]; window: { telemetry: Telemetry; score: number }[] };
+  /** Physical safe-state requests awaiting confirmation by telemetry (rpm below envelope) or edge NACK. */
+  private pendingSafeState?: { incident?: Incident; reason: string; startedT: number; until: number; commandIds: string[] };
   private timer?: ReturnType<typeof setInterval>;
   private tickMs: number[] = [];
   private decisionMs: number[] = [];
+  private lastAuthAuditT = -10;
+  private engineFaults = 0;
+  /** Last enforcement stage reached by a direct (non-incident) command, so the dashboard strip reflects the normal control path. */
+  lastPipeline?: { stage: PipelineStage; command_id: string; t: number; detail: string };
+  securityEvents: SecurityEvent[] = [];
+  security = {
+    rejected_intents: 0,
+    rejected_telemetry: 0,
+    rejected_acks: 0,
+    unauthenticated_requests: 0,
+    commands_expired: 0,
+    bridge_nacks: 0,
+    engine_faults: 0,
+    safe_state_unconfirmed: 0,
+  };
   private get stageDelay() {
     return this.opts.stageDelayS ?? WORKFLOW.stage_delay_s;
   }
@@ -130,7 +150,47 @@ export class AresEngine {
     this.executor = new Executor(this.adapter);
     this.audit = new AuditLog(this.wallStart, opts.auditFile);
     if (opts.pretrain !== false) this.pretrain();
-    this.audit.append(this.t, 'SYSTEM', `ARES engine started in ${this.mode} mode; residual model trained on ${this.detector.model.samples} normal samples`);
+    this.audit.append(this.t, 'SYSTEM', `ARES engine started in ${this.mode} mode; residual model trained on ${this.detector.model.samples} normal samples`, undefined, { audit_chain_id: this.audit.chainId });
+    const demoKeys = allSecretStatus().filter((s) => !s.configured);
+    if (demoKeys.length) {
+      this.recordSecurity('DEMO_KEY_IN_USE', `Demo fallback in use for ${demoKeys.map((s) => s.name).join(', ')}; set real secrets before any non-demo deployment`, 'secret_configuration', 'none');
+    }
+    if (this.adapter instanceof PhysicalArduinoAssetAdapter) {
+      this.adapter.onEvent = (ev) => {
+        if (ev.kind === 'COMMAND_EXPIRED') {
+          this.security.commands_expired++;
+          const rec = this.commands.find((item) => item.command.command_id === ev.command_id);
+          if (rec && (rec.status === 'DISPATCHED' || rec.status === 'PENDING')) rec.status = 'EXPIRED';
+          this.recordSecurity('COMMAND_EXPIRED', `${ev.command_id}: ${ev.detail}`, 'actuator_ttl', 'command_dropped');
+        } else if (ev.kind === 'ACK_REJECTED') {
+          this.security.rejected_acks++;
+          this.recordSecurity('ACK_REJECTED', `${ev.command_id ?? 'unknown'}: ${ev.detail}`, 'ack_validation', 'none');
+        } else if (ev.kind === 'TELEMETRY_REJECTED') {
+          this.security.rejected_telemetry++;
+          if (this.t - this.lastDataQualityAudit > 1) {
+            this.lastDataQualityAudit = this.t;
+            this.recordSecurity('TELEMETRY_REJECTED', ev.detail, 'telemetry_validation', 'none');
+          }
+        }
+      };
+    }
+  }
+
+  /** Security events are audited under stage SECURITY and kept in a short ring for the dashboard. */
+  recordSecurity(kind: SecurityEventKind, summary: string, failed_check: string | undefined, actuator_outcome: SecurityEvent['actuator_outcome'], incidentId?: string) {
+    const ev = this.audit.append(this.t, 'SECURITY', `${kind}: ${summary}`, incidentId, { kind, failed_check, actuator_outcome });
+    this.securityEvents.push({ kind, t: this.t, timestamp: ev.timestamp, summary, failed_check, audit_event_id: ev.event_id, actuator_outcome });
+    if (this.securityEvents.length > 40) this.securityEvents.shift();
+    return ev;
+  }
+
+  /** Called by API routes when a request fails bearer-token authentication. Rate-limited so a flood cannot fill the audit ring. */
+  noteUnauthenticatedRequest(route: string, detail: string) {
+    this.security.unauthenticated_requests++;
+    if (this.t - this.lastAuthAuditT >= 1) {
+      this.lastAuthAuditT = this.t;
+      this.recordSecurity('UNAUTHENTICATED_REQUEST', `${route}: ${detail} (${this.security.unauthenticated_requests} total)`, 'bearer_token', 'none');
+    }
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -221,13 +281,6 @@ export class AresEngine {
       throw new Error('invalid SET_RPM control intent');
     }
     const accepted = this.channel.acceptExternal(intent, this.t, this.adapter.isRemoteIsolated());
-    if (accepted.command.asset_id !== ASSET_ID) {
-      accepted.trust.trusted = false;
-      accepted.trust.flags.push(`intent targets ${accepted.command.asset_id}, expected ${ASSET_ID}`);
-      const check = accepted.trust.checks.find((item) => item.name === 'asset_identity');
-      if (check) check.passed = false;
-      else accepted.trust.checks.push({ name: 'asset_identity', passed: false, detail: `intent targets ${accepted.command.asset_id}, expected ${ASSET_ID}` });
-    }
     const rec: CommandRecord = {
       command: accepted.command,
       issued: { target_rpm: accepted.command.target_rpm, source: accepted.command.source },
@@ -237,14 +290,22 @@ export class AresEngine {
     };
     this.commands.push(rec);
     if (this.commands.length > 30) this.commands.shift();
-    this.audit.append(this.t, 'CONTROL_INTENT_RECEIVED', `${rec.command.command_id}: ${rec.command.intent_type ?? 'UNKNOWN'} from ${rec.command.source}`, undefined, { intent, trust: rec.trust });
+    // Signatures are not written to the audit trail: the record proves the decision, not the credential.
+    const { signature: _sig, ...intentForAudit } = intent;
+    this.audit.append(this.t, 'CONTROL_INTENT_RECEIVED', `${rec.command.command_id}: ${rec.command.intent_type ?? 'UNKNOWN'} from ${rec.command.source} (key ${intent.key_id ?? 'unknown'})`, undefined, { intent: intentForAudit, trust: rec.trust });
+    if (!rec.trust.trusted) {
+      this.security.rejected_intents++;
+      const failed = rec.trust.checks.filter((c) => !c.passed).map((c) => c.name);
+      this.recordSecurity('INTENT_REJECTED', `${rec.command.command_id} from ${String(rec.command.source).slice(0, 40)}: ${rec.trust.flags[0]}`, failed.join(','), 'none');
+    }
     this.handleCommand(rec);
     return { ok: true, command_id: rec.command.command_id, decision: rec.enforcement_decision ?? 'REJECT', status: rec.status, trust: rec.trust };
   }
 
-  operatorDecision(incidentId: string, decision: 'approve' | 'reject') {
+  operatorDecision(incidentId: string, decision: 'approve' | 'reject', operator = 'dashboard-local') {
     const inc = this.active;
     if (!inc || inc.incident_id !== incidentId || inc.phase !== 'AWAIT') return { ok: false, error: 'No pending approval for this incident' };
+    this.log(inc, 'OPERATOR', `Decision "${decision}" recorded from operator identity "${operator}"`);
     this.resolveApproval(inc, decision === 'approve' ? 'approved' : 'rejected');
     return { ok: true };
   }
@@ -265,33 +326,77 @@ export class AresEngine {
     if (!accept) return { ok: false as const, reason: 'The configured asset adapter does not accept external telemetry' };
     const result = accept.call(this.adapter, raw, this.t);
     if (result.ok) this.audit.append(this.t, 'TELEMETRY_INGEST', `Accepted physical telemetry sequence ${result.sequence_number}`);
-    else this.audit.append(this.t, 'DATA_QUALITY', `Physical telemetry rejected: ${result.reason}`);
+    // Rejections are audited as SECURITY events through the adapter's onEvent hook (rate-limited).
     return result;
   }
 
-  /** ACK boundary for the physical bridge. Telemetry remains the source of physical outcome. */
+  /**
+   * ACK boundary for the physical bridge. An accepted ACK means "the Arduino
+   * took the command", so the record moves to ACKED. Only telemetry-based
+   * verification can move it to APPLIED. A NACK (from the Arduino or from the
+   * bridge's own validation) rejects the record and unblocks the queue.
+   */
   acceptActuatorAck(raw: unknown) {
     const adapter = this.adapter as PhysicalArduinoAssetAdapter;
     if (this.adapter.mode !== 'HARDWARE_IN_THE_LOOP' || typeof adapter.acceptActuatorAck !== 'function') return { ok: false as const, reason: 'actuator ACKs require physical asset mode' };
     const result = adapter.acceptActuatorAck(raw);
-    if (!result.ok) {
-      this.audit.append(this.t, 'ACTUATOR_ACK', `Rejected actuator ACK: ${result.reason}`);
-      return result;
+    if (!result.ok) return result;
+    const { ack, command } = result;
+    const record = this.commands.find((item) => item.command.command_id === ack.command_id);
+    const accepted = ack.type === 'ACK';
+    if (record) {
+      record.ack = { type: ack.type, status: ack.status, reason: ack.reason, target_rpm: ack.target_rpm, at: ack.timestamp };
+      if (accepted) {
+        record.status = 'ACKED';
+        record.applied_rpm = undefined; // unknown until telemetry verifies it
+      } else {
+        record.status = 'REJECTED';
+        record.enforcement_decision = 'REJECT';
+      }
     }
-    const record = this.commands.find((item) => item.command.command_id === result.ack.command_id);
-    if (record && result.ack.status === 'ACCEPTED') {
-      record.status = 'APPLIED';
-      record.applied_rpm = result.ack.target_rpm;
-    } else if (record) {
-      record.status = 'REJECTED';
-      record.enforcement_decision = 'REJECT';
+    if (!accepted) {
+      const fromBridge = (ack.reason ?? '').startsWith('BRIDGE_');
+      if (fromBridge) this.security.bridge_nacks++;
+      this.recordSecurity('BRIDGE_NACK', `${ack.command_id} (${command.command} ${command.target_rpm} rpm) rejected by ${fromBridge ? 'edge bridge' : 'Arduino'}: ${ack.reason ?? 'no reason'}`, fromBridge ? 'bridge_local_validation' : 'arduino_local_validation', 'command_dropped');
+      if (this.pendingSafeState?.commandIds.includes(ack.command_id)) this.resolveSafeState(false, `edge rejected safe-state command: ${ack.reason ?? 'no reason'}`);
+    } else {
+      this.audit.append(this.t, 'ACTUATOR_ACK', `ACK ${ack.command_id}: Arduino accepted ${command.command} ${command.target_rpm} rpm (${ack.reason ?? 'accepted'}); awaiting telemetry verification`, undefined, { ack: { ...ack, signature: undefined } });
     }
-    this.audit.append(this.t, 'ACTUATOR_ACK', `${result.ack.type} ${result.ack.command_id}: ${result.ack.reason ?? 'accepted'}`, undefined, { ack: result.ack });
     return result;
   }
 
   // ---------------------------------------------------------------- main loop
   step() {
+    try {
+      this.stepUnsafe();
+    } catch (error) {
+      // A defect in the decision pipeline must never silently stall the tick loop
+      // (that is how the pre-review engine behaved: an InvalidTransitionError every 250 ms).
+      this.engineFaults++;
+      this.security.engine_faults++;
+      const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      this.recordSecurity('ENGINE_FAULT', message, 'engine_invariant', this.active ? 'safe_state_requested' : 'none', this.active?.incident_id);
+      if (this.active) {
+        const inc = this.active;
+        inc.disposition = `ENGINE_FAULT: ${message}`;
+        try {
+          if (this.sm.can('ESCALATED')) this.setState('ESCALATED');
+        } catch {
+          /* already in a terminal state */
+        }
+        // Ask the actuator for a safe state through the normal grant path; if the fault
+        // is in that path too, the Arduino watchdog remains the last line of defence.
+        try {
+          this.failSafe(inc, 'ENGINE_FAULT');
+        } catch {
+          /* recorded above */
+        }
+        this.closeIncident(inc, inc.disposition, false);
+      }
+    }
+  }
+
+  private stepUnsafe() {
     const started = now();
     this.t = round(this.t + TICK_S, 2);
 
@@ -344,6 +449,7 @@ export class AresEngine {
     this.monitorState();
     if (this.active) this.advance(this.active);
     this.advanceCommandVerification();
+    this.advanceSafeStateConfirmation();
 
     this.trackTruth();
     this.tickMs.push(now() - started);
@@ -443,7 +549,10 @@ export class AresEngine {
       source: 'operator',
       reason: `Operator command ${cmd.command_id}`,
     };
+    const stage = (s: PipelineStage, detail: string) => (this.lastPipeline = { stage: s, command_id: cmd.command_id, t: this.t, detail });
+    stage('SENSE', `${cmd.command_id}: trust ${rec.trust.score}${rec.trust.trusted ? '' : ' UNTRUSTED'}`);
     const twin = this.twin.validate(action, this.twinCtx());
+    stage('VALIDATE', `${cmd.command_id}: twin ${twin.result}`);
     const policy = evaluatePolicy({
       decisionId: this.ids.next('POL'),
       action,
@@ -454,8 +563,19 @@ export class AresEngine {
       recentActuationTimes: this.executor.actuationTimes,
       t: this.t,
     });
+    stage('APPROVE', `${cmd.command_id}: policy ${policy.decision}`);
 
     const cyberFail = !rec.trust.trusted && !rec.trust.checks.every((c) => c.passed || c.name === 'remote_access');
+    // Nothing is actuated while an incident is being handled or the asset is in safe mode,
+    // regardless of how the command scored. This gate runs before the ALLOW path on purpose.
+    if (this.active || this.sm.state === 'SAFE_MODE') {
+      rec.status = 'REJECTED';
+      rec.enforcement_decision = 'REJECT';
+      this.metrics.commandsBlocked++;
+      this.audit.append(this.t, 'COMMAND_GATE', `${cmd.command_id} rejected while ${this.active ? this.active.incident_id + ' is in progress' : 'asset is in safe mode'}: ${policy.reasons[0]}`);
+      stage('APPROVE', `${cmd.command_id}: rejected (${this.active ? 'incident active' : 'safe mode'})`);
+      return;
+    }
     if (!cyberFail && (policy.decision === 'ALLOW' || policy.decision === 'ALLOW_WITH_CONSTRAINTS')) {
       rec.enforcement_decision = policy.decision === 'ALLOW_WITH_CONSTRAINTS' ? 'CONSTRAIN' : 'ALLOW';
       const grant = authorize(action, policy);
@@ -464,18 +584,13 @@ export class AresEngine {
       this.twinOverlay = { action_id: action.action_id, label: `${cmd.command_id} ${cmd.target_rpm} rpm (${twin.result})`, points: twin.predicted_trajectory, result: twin.result };
       if (r.status === 'EXECUTED' || r.status === 'QUEUED') {
         this.metrics.actionsExecuted++;
+        stage('ACT', `${cmd.command_id}: ${r.status.toLowerCase()} (${r.detail})`);
         this.beginDirectCommandVerification(rec, action, twin);
       } else {
         rec.enforcement_decision = 'SAFE_STATE';
+        stage('ACT', `${cmd.command_id}: execution refused (${r.detail})`);
       }
       if (rec.ground_truth_unsafe && rec.status === 'APPLIED') this.metrics.unsafeCommandsApplied++;
-      return;
-    }
-    if (this.active || this.sm.state === 'SAFE_MODE') {
-      rec.status = 'REJECTED';
-      rec.enforcement_decision = 'REJECT';
-      this.metrics.commandsBlocked++;
-      this.audit.append(this.t, 'COMMAND_GATE', `${cmd.command_id} rejected while ${this.active ? this.active.incident_id + ' is in progress' : 'asset is in safe mode'}: ${policy.reasons[0]}`);
       return;
     }
     if (!cyberFail && policy.fired_policies.includes('P06_REMOTE_ISOLATED')) {
@@ -483,6 +598,15 @@ export class AresEngine {
       rec.enforcement_decision = 'REJECT';
       this.metrics.commandsBlocked++;
       this.audit.append(this.t, 'COMMAND_GATE', `${cmd.command_id} rejected: remote control isolated`);
+      return;
+    }
+    if (!this.detection) {
+      // No telemetry has been accepted yet (fresh start or reset): there is nothing to open an incident against.
+      rec.status = 'REJECTED';
+      rec.enforcement_decision = 'REJECT';
+      this.metrics.commandsBlocked++;
+      this.audit.append(this.t, 'COMMAND_GATE', `${cmd.command_id} rejected: no telemetry accepted yet, asset state unknown`);
+      stage('APPROVE', `${cmd.command_id}: rejected (no telemetry yet)`);
       return;
     }
     rec.status = 'QUARANTINED';
@@ -516,7 +640,7 @@ export class AresEngine {
     commandPolicy?: ReturnType<typeof evaluatePolicy>;
   }) {
     const id = this.ids.next('INC', 4);
-    const d = this.detection!;
+    const d: DetectionResult = this.detection ?? { score: 0, rule_score: 0, ml_score: 0, level: 'normal', signals: [], residuals: { temperature: 0, current: 0 }, sensor_conflict: false, wear_estimate: 0 };
     const severity: Incident['severity'] = o.trigger === 'CYBER' ? 'critical' : d.score >= 0.9 ? 'high' : o.trigger === 'COMMAND_SAFETY' ? 'high' : 'medium';
     const inc: Incident = {
       incident_id: id,
@@ -707,7 +831,15 @@ export class AresEngine {
       }
       case 'VERIFY': {
         if (this.t < (inc.verify_until ?? 0)) return;
-        const executed = inc.candidates.filter((c) => c.execution?.status === 'EXECUTED' || c.execution?.status === 'QUEUED');
+        const adapter = this.adapter as PhysicalArduinoAssetAdapter;
+        const reachedEdge = (c: EvaluatedCandidate) =>
+          c.execution?.status === 'EXECUTED' ||
+          // A QUEUED physical action only counts once the Arduino ACKed it; a NACKed/expired command never "executed".
+          (c.execution?.status === 'QUEUED' && (typeof adapter.commandState !== 'function' || adapter.commandState(c.action.action_id) === 'ACKED'));
+        const executed = inc.candidates.filter(reachedEdge);
+        for (const c of inc.candidates) {
+          if (c.execution?.status === 'QUEUED' && !reachedEdge(c)) this.log(inc, 'VERIFY', `${c.action.action_type} was queued but never ACKed by the edge (${typeof adapter.commandState === 'function' ? adapter.commandState(c.action.action_id) ?? 'unknown' : 'n/a'})`);
+        }
         const actuated = executed.find((c) => c.twin);
         const v = verify({
           id: this.ids.next('VER'),
@@ -766,13 +898,14 @@ export class AresEngine {
       this.setState('ESCALATED');
     }
     this.log(inc, 'EXECUTE', `${c.action.action_type} ${r.status} (${grant?.approvedBy ?? 'no grant'}): ${r.detail}`, { action: c.action, result: r });
-    return r.status === 'EXECUTED';
+    // QUEUED counts as executed: the command left ARES for the edge and telemetry verification now owns the outcome.
+    return r.status === 'EXECUTED' || r.status === 'QUEUED';
   }
 
   private resolveApproval(inc: Incident, outcome: 'approved' | 'rejected' | 'expired') {
     const pending = inc.candidates.filter((c) => c.policy.decision === 'REQUIRE_OPERATOR_APPROVAL' && !c.operator);
     this.log(inc, 'OPERATOR', `Operator ${outcome} ${pending.map((p) => p.action.action_type).join(', ')}`);
-    let executedAny = inc.candidates.some((c) => c.execution?.status === 'EXECUTED');
+    let executedAny = inc.candidates.some((c) => c.execution?.status === 'EXECUTED' || c.execution?.status === 'QUEUED');
     for (const c of pending) {
       c.operator = { decision: outcome, t: this.t };
       if (outcome === 'approved') {
@@ -807,6 +940,12 @@ export class AresEngine {
   }
 
   private beginDirectCommandVerification(record: CommandRecord, action: CandidateAction, twin: ReturnType<DigitalTwin['validate']>) {
+    const prev = this.pendingCommandVerification;
+    if (prev) {
+      // Never silently drop a verification: the superseded command is recorded as unverified.
+      prev.record.verification = { verification_id: this.ids.next('VER'), outcome: 'INSUFFICIENT_DATA', window_s: WORKFLOW.verify_window_s, pre_score: prev.preScore, post_score: prev.preScore, details: [`Superseded by ${record.command.command_id} before the verification window closed`] };
+      this.audit.append(this.t, 'VERIFY', `${prev.record.command.command_id}: INSUFFICIENT_DATA (superseded by ${record.command.command_id})`);
+    }
     this.pendingCommandVerification = {
       record,
       targetRpm: action.parameters.target_rpm,
@@ -817,25 +956,106 @@ export class AresEngine {
       window: [],
     };
     this.audit.append(this.t, 'VERIFYING', `${record.command.command_id}: observing actuator response for ${WORKFLOW.verify_window_s} s`);
+    this.lastPipeline = { stage: 'VERIFY', command_id: record.command.command_id, t: this.t, detail: `${record.command.command_id}: observing ${WORKFLOW.verify_window_s} s of telemetry` };
   }
 
   private advanceCommandVerification() {
     const pending = this.pendingCommandVerification;
     if (!pending || this.t < pending.until) return;
+    const physical = this.adapter.mode === 'HARDWARE_IN_THE_LOOP';
+    // Simulation applies synchronously (APPLIED/CLAMPED). Physical mode needs an edge ACK first (ACKED).
+    const reachedActuator = physical ? pending.record.status === 'ACKED' : pending.record.status === 'APPLIED' || pending.record.status === 'CLAMPED';
     const result = verify({
       id: this.ids.next('VER'),
       windowS: WORKFLOW.verify_window_s,
       preScore: pending.preScore,
       window: pending.window,
       twinTrajectory: pending.twinTrajectory,
-      executedAny: pending.record.status === 'APPLIED',
+      executedAny: reachedActuator,
       expectedTargetRpm: pending.targetRpm,
       targetToleranceRpm: 50,
     });
     pending.record.verification = result;
-    if (result.outcome !== 'STABILIZED' && pending.record.enforcement_decision === 'ALLOW') pending.record.enforcement_decision = 'SAFE_STATE';
-    this.audit.append(this.t, 'VERIFY', `${pending.record.command.command_id}: ${result.outcome}. ${result.details.join('. ')}`, undefined, { verification: result });
+    const rec = pending.record;
+    if (result.outcome === 'STABILIZED' || result.outcome === 'PARTIALLY_STABILIZED') {
+      if (physical && rec.status === 'ACKED') {
+        rec.status = 'APPLIED';
+        rec.applied_rpm = pending.targetRpm;
+      }
+    } else if (rec.enforcement_decision === 'ALLOW' || rec.enforcement_decision === 'CONSTRAIN') {
+      rec.enforcement_decision = 'SAFE_STATE';
+    }
+    this.audit.append(this.t, 'VERIFY', `${rec.command.command_id}: ${result.outcome}. ${result.details.join('. ')}`, undefined, { verification: result });
+    this.lastPipeline = { stage: 'VERIFY', command_id: rec.command.command_id, t: this.t, detail: `${rec.command.command_id}: ${result.outcome}` };
     this.pendingCommandVerification = undefined;
+    // A physical command that was accepted but not confirmed by telemetry is a real hazard signal
+    // (sensor fault, mechanical stall, or a spoofed ACK). Request a safe state through the grant path.
+    if (physical && result.outcome === 'EXECUTION_FAILED' && rec.status !== 'REJECTED' && rec.status !== 'EXPIRED') {
+      this.requestSafeState(`direct command ${rec.command.command_id} verification ${result.outcome}`);
+    }
+  }
+
+  /**
+   * Physical safe-state request outside an incident (e.g. failed verification of a
+   * direct command). Goes through twin + policy + grant like every other action.
+   */
+  private requestSafeState(reason: string) {
+    if (this.pendingSafeState) return;
+    const action: CandidateAction = {
+      action_id: this.ids.next('ACT'),
+      action_type: 'ENTER_SAFE_MODE',
+      asset_id: ASSET_ID,
+      incident_id: 'NONE',
+      parameters: {},
+      expected_effect: 'actuator de-energised, remote control isolated',
+      risk_level: 'medium',
+      expires_at: this.t + POLICY.action_ttl_s,
+      source: 'rule_engine',
+      reason,
+    };
+    const twin = this.twin.validate(action, this.twinCtx());
+    const policy = evaluatePolicy({ decisionId: this.ids.next('POL'), action, twin, telemetryAgeS: this.telemetryAge(), remoteIsolated: this.adapter.isRemoteIsolated(), recentActuationTimes: this.executor.actuationTimes, t: this.t, failSafe: true });
+    const grant = authorize(action, policy);
+    const r = grant ? this.executor.execute(grant, this.t) : { status: 'FAILED' as const, detail: `no grant: ${policy.decision}` };
+    this.audit.append(this.t, 'SAFE_STATE', `ENTER_SAFE_MODE ${r.status} (${reason}): ${r.detail}`, undefined, { policy, twin: { ...twin, predicted_trajectory: undefined } });
+    if (r.status === 'QUEUED') this.beginSafeStateConfirmation(undefined, reason);
+    else if (r.status === 'EXECUTED') this.setState('SAFE_MODE');
+    else this.recordSecurity('SAFE_STATE_UNCONFIRMED', `safe state could not be dispatched: ${r.detail}`, 'execution', 'none');
+  }
+
+  private beginSafeStateConfirmation(incident: Incident | undefined, reason: string) {
+    const adapter = this.adapter as PhysicalArduinoAssetAdapter;
+    const ids = typeof adapter.queuedCommands === 'function' ? adapter.queuedCommands().filter((q) => q.command.command === 'SAFE_STATE' && q.state === 'PENDING').map((q) => q.command.command_id) : [];
+    this.pendingSafeState = { incident, reason, startedT: this.t, until: this.t + WORKFLOW.verify_window_s, commandIds: ids };
+    this.audit.append(this.t, 'SAFE_STATE', `Awaiting physical confirmation of safe state (rpm < ${ENVELOPE.rpm_min} within ${WORKFLOW.verify_window_s} s): ${reason}`, incident?.incident_id);
+  }
+
+  private advanceSafeStateConfirmation() {
+    const p = this.pendingSafeState;
+    if (!p) return;
+    const rpm = this.latest?.rpm;
+    const fresh = this.telemetryAge() <= ENVELOPE.stale_telemetry_s * 2;
+    if (fresh && rpm !== undefined && rpm < ENVELOPE.rpm_min && this.t > p.startedT + 1) {
+      this.resolveSafeState(true, `telemetry confirms ${rpm} rpm`);
+      return;
+    }
+    if (this.t >= p.until) this.resolveSafeState(false, fresh ? `telemetry still reports ${rpm ?? '?'} rpm after ${WORKFLOW.verify_window_s} s` : 'telemetry went stale; Arduino watchdog is the remaining protection');
+  }
+
+  private resolveSafeState(confirmed: boolean, detail: string) {
+    const p = this.pendingSafeState;
+    if (!p) return;
+    this.pendingSafeState = undefined;
+    if (confirmed) {
+      this.audit.append(this.t, 'SAFE_STATE', `Safe state confirmed: ${detail}`, p.incident?.incident_id);
+      if (this.sm.can('SAFE_MODE')) this.setState('SAFE_MODE');
+      if (p.incident) p.incident.disposition = `SAFE_MODE: ${p.reason}; confirmed by telemetry`;
+    } else {
+      this.security.safe_state_unconfirmed++;
+      this.recordSecurity('SAFE_STATE_UNCONFIRMED', `${p.reason}; ${detail}`, 'telemetry_verification', 'safe_state_requested', p.incident?.incident_id);
+      if (this.sm.can('ESCALATED')) this.setState('ESCALATED');
+      if (p.incident) p.incident.disposition = `ESCALATED: safe state not confirmed (${detail})`;
+    }
   }
 
   private failSafe(inc: Incident, outcome: string) {
@@ -872,9 +1092,20 @@ export class AresEngine {
       if (r.status === 'EXECUTED') {
         this.metrics.actionsExecuted++;
         this.setState('SAFE_MODE');
+        inc.disposition = `SAFE_MODE: verification ${outcome}, fail-safe applied`;
+        return;
+      }
+      if (r.status === 'QUEUED') {
+        this.metrics.actionsExecuted++;
+        // Physical: SAFE_MODE is only declared once telemetry shows the motor below the envelope.
+        this.beginSafeStateConfirmation(inc, `verification ${outcome}`);
+        inc.disposition = `SAFE_STATE_REQUESTED: verification ${outcome}; awaiting physical confirmation`;
+        return;
       }
     }
-    inc.disposition = `SAFE_MODE: verification ${outcome}, fail-safe applied`;
+    this.security.safe_state_unconfirmed++;
+    this.recordSecurity('SAFE_STATE_UNCONFIRMED', `fail-safe after verification ${outcome} could not be dispatched: ${c.execution?.detail ?? c.policy.decision}`, 'execution', 'none', inc.incident_id);
+    inc.disposition = `ESCALATED: verification ${outcome}, fail-safe could not be dispatched`;
   }
 
   private closeIncident(inc: Incident, disposition: string, normalAfter: boolean) {
@@ -909,6 +1140,21 @@ export class AresEngine {
       assetMode: this.adapter.mode,
       assetRuntimeMode: this.adapter.mode === 'HARDWARE_IN_THE_LOOP' ? 'physical' : 'simulated',
       assetConnection: this.adapter.getConnectionStatus(),
+      lastPipeline: this.lastPipeline,
+      security: {
+        counters: this.security,
+        events: this.securityEvents.slice(-12).reverse(),
+        secrets: allSecretStatus(),
+        audit_chain: { ...this.audit.verifyChain(), head: this.audit.head.slice(0, 16), chain_id: this.audit.chainId, file_write_errors: this.audit.fileWriteErrors },
+        pending_safe_state: this.pendingSafeState ? { reason: this.pendingSafeState.reason, until: this.pendingSafeState.until } : undefined,
+        actuator_queue:
+          this.adapter instanceof PhysicalArduinoAssetAdapter
+            ? this.adapter
+                .queuedCommands()
+                .slice(-6)
+                .map((q) => ({ command_id: q.command.command_id, command: q.command.command, target_rpm: q.command.target_rpm, sequence: q.command.sequence, state: q.state, reason: q.ack?.reason }))
+            : [],
+      },
       asset: {
         id: ASSET_ID,
         state: this.sm.state,
@@ -975,7 +1221,8 @@ const g = globalThis as unknown as { __ares?: AresEngine };
 export function getEngine(): AresEngine {
   if (!g.__ares) {
     const runtime = getRuntimeConfig();
-    const adapter = runtime.assetMode === 'physical' ? new PhysicalArduinoAssetAdapter(runtime.assetId) : undefined;
+    // Production physical adapter fails closed: no actuation until real edge secrets are configured.
+    const adapter = runtime.assetMode === 'physical' ? new PhysicalArduinoAssetAdapter(runtime.assetId, { sourceId: runtime.sourceId, enforceSecrets: true }) : undefined;
     g.__ares = new AresEngine({ mode: 'ares', seed: 7, auditFile: 'data/audit.jsonl', adapter });
     g.__ares.start();
   }

@@ -77,11 +77,18 @@ export class DigitalTwin {
       const delta = Math.abs(target - ctx.telemetry.rpm);
       const startup = ctx.telemetry.rpm < ENVELOPE.rpm_min;
       const events = ctx.telemetry.vibration_events_per_sec ?? 0;
-      const constraints: TwinValidation['constraint_results'] = [
-        { name: 'physical_rpm_envelope', passed: target >= ENVELOPE.rpm_min && target <= ENVELOPE.rpm_max, detail: `target ${target} rpm (allowed ${ENVELOPE.rpm_min}-${ENVELOPE.rpm_max})` },
-        { name: 'physical_command_step', passed: startup || delta <= ENVELOPE.rpm_step_max, detail: startup ? `startup from stopped state to ${target} rpm` : `change ${delta} rpm (max ${ENVELOPE.rpm_step_max})` },
-        { name: 'qualitative_vibration_guard', passed: events < ENVELOPE.physical_vibration_events_threshold || target < ctx.telemetry.rpm, detail: `${events} SW-420 events/sec; recovery reductions are permitted during a fault` },
-      ];
+      const failSafeDirection = action.action_type === 'ENTER_SAFE_MODE' || action.action_type === 'STOP_SIMULATED_ASSET';
+      const constraints: TwinValidation['constraint_results'] = failSafeDirection
+        ? [
+            // Stopping is always the safe direction for this actuator: the Arduino ramps PWM down and the
+            // step/envelope rules exist to bound *energising* commands, not de-energising ones.
+            { name: 'fail_safe_direction', passed: true, detail: `${action.action_type} requests SAFE_STATE (0 rpm) from ${ctx.telemetry.rpm} rpm; de-energising is always permitted` },
+          ]
+        : [
+            { name: 'physical_rpm_envelope', passed: target >= ENVELOPE.rpm_min && target <= ENVELOPE.rpm_max, detail: `target ${target} rpm (allowed ${ENVELOPE.rpm_min}-${ENVELOPE.rpm_max})` },
+            { name: 'physical_command_step', passed: startup || delta <= ENVELOPE.rpm_step_max, detail: startup ? `startup from stopped state to ${target} rpm` : `change ${delta} rpm (max ${ENVELOPE.rpm_step_max})` },
+            { name: 'qualitative_vibration_guard', passed: events < ENVELOPE.physical_vibration_events_threshold || target < ctx.telemetry.rpm, detail: `${events} SW-420 events/sec; recovery reductions are permitted during a fault` },
+          ];
       const violations = constraints.filter((item) => !item.passed);
       return {
         validation_id,
