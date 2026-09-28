@@ -35,7 +35,8 @@ export async function POST(req: Request) {
     }
     case 'approve':
     case 'reject':
-      return json(engine.operatorDecision(String(body.incidentId), body.action));
+      // Operator identity is recorded from the caller header until a real operator login exists (roadmap).
+      return json(engine.operatorDecision(String(body.incidentId), body.action, req.headers.get('x-ares-operator')?.slice(0, 40) || 'dashboard-local'));
     case 'command': {
       const rpm = Number(body.rpm);
       if (!Number.isFinite(rpm) || rpm < 0 || rpm > ENVELOPE.rpm_max) return json({ ok: false, error: `rpm must be a number between 0 and ${ENVELOPE.rpm_max}` }, 400);
@@ -52,6 +53,7 @@ export async function POST(req: Request) {
       engine.injectMalformed();
       return json({ ok: true });
     case 'reset':
+      engine.audit.append(engine.snapshot().t, 'SYSTEM', 'Engine reset requested from dashboard; anti-replay state and audit chain restart');
       resetEngine();
       return json({ ok: true });
     default:
