@@ -516,6 +516,98 @@ button {
   background: var(--panel);
   color: var(--muted);
 }
+.status-DISPATCHED {
+  background: #38bdf822;
+  color: var(--accent);
+}
+.status-ACKED {
+  background: #fbbf2422;
+  color: var(--warn);
+}
+.status-EXPIRED {
+  background: #f8717122;
+  color: var(--crit);
+  opacity: 0.8;
+}
+
+/* ---------- cyber attack panel ---------- */
+.attack-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.btn.attack {
+  font-size: 11px;
+  border-color: #f8717155;
+}
+.btn.attack:hover {
+  border-color: var(--crit);
+}
+.attack-result {
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid;
+  margin-bottom: 8px;
+}
+.attack-result.blocked {
+  color: var(--ok);
+  border-color: #34d39955;
+  background: #34d39912;
+}
+.attack-result.leak {
+  color: var(--warn);
+  border-color: #fbbf2455;
+  background: #fbbf2412;
+}
+.sec-counters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.sec-counters b {
+  color: var(--text, #e5e7eb);
+}
+.sec-events {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 12px;
+}
+.sec-event {
+  display: grid;
+  grid-template-columns: 52px 190px auto 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+}
+.sec-event .st {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--crit);
+}
+.sec-event .kind-DEMO_KEY_IN_USE,
+.sec-event .kind-COMMAND_EXPIRED,
+.sec-event .kind-SAFE_STATE_UNCONFIRMED {
+  color: var(--warn);
+}
+.pl-detail {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ---------- incident ---------- */
 .inc-head {
