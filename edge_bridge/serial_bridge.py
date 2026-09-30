@@ -77,6 +77,26 @@ class CommandRejected(ValueError):
         self.asset_id = asset_id
 
 
+def load_env_file(filepath: str) -> None:
+    """Load key-value pairs from a .env file into os.environ if not already present."""
+    if not os.path.isfile(filepath):
+        return
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if "=" in line:
+                    key, val = line.split("=", 1)
+                    key = key.strip()
+                    val = val.strip().strip("'\"")
+                    if key and key not in os.environ:
+                        os.environ[key] = val
+    except Exception as exc:
+        LOG.debug("Could not load env file %s: %s", filepath, exc)
+
+
 @dataclass(frozen=True)
 class BridgeConfig:
     serial_port: str
@@ -102,6 +122,15 @@ class BridgeConfig:
 
     @classmethod
     def from_env(cls) -> "BridgeConfig":
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for candidate in [
+            os.path.join(os.getcwd(), ".env.local"),
+            os.path.join(repo_root, ".env.local"),
+            os.path.join(os.getcwd(), ".env"),
+            os.path.join(repo_root, ".env"),
+        ]:
+            load_env_file(candidate)
+
         return cls(
             serial_port=os.getenv("EDGE_SERIAL_PORT", "COM3"),
             baud_rate=int(os.getenv("EDGE_BAUD_RATE", "115200")),
@@ -449,13 +478,21 @@ class EdgeBridge:
         port = serial.Serial()
         port.port = self.config.serial_port
         port.baudrate = self.config.baud_rate
-        port.timeout = 1
+        port.timeout = 0.1
         port.dsrdtr = False
         try:
             port.dtr = False
+            port.rts = False
         except Exception:  # some drivers refuse before open
             pass
         port.open()
+        try:
+            port.dtr = False
+            port.rts = False
+            if hasattr(port, "reset_input_buffer"):
+                port.reset_input_buffer()
+        except Exception:
+            pass
         return port
 
     def run_session(self) -> None:

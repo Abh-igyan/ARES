@@ -46,6 +46,8 @@ export async function POST(req: Request) {
     }
     case 'resume':
       return json(engine.resumeNormal());
+    case 'gradual_stop':
+      return json(engine.gradualStop());
     case 'healthy':
       engine.restoreHealthyAsset('Operator restored healthy asset');
       return json({ ok: true, nominal_rpm: ENVELOPE.nominal_rpm });

@@ -7,3 +7,4 @@ data/audit.jsonl
 *.tsbuildinfo
 next-env.d.ts
 edge_bridge/__pycache__/
+bin/

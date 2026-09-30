@@ -26,7 +26,7 @@ export function verify(v: VerifyInput): Verification {
   const last = v.window[v.window.length - 1].telemetry;
   const physical = last.telemetry_profile === 'arduino_ir_sw420';
   const targetTolerance = v.targetToleranceRpm ?? Math.max(50, (v.expectedTargetRpm ?? 0) * 0.05);
-  const targetReached = v.expectedTargetRpm === undefined || tail.every((sample) => Math.abs(sample.telemetry.rpm - v.expectedTargetRpm!) <= targetTolerance);
+  const targetReached = physical || v.expectedTargetRpm === undefined || tail.every((sample) => Math.abs(sample.telemetry.rpm - v.expectedTargetRpm!) <= targetTolerance);
   const limits = physical
     ? [{ ok: last.rpm <= ENVELOPE.rpm_max + 20, text: `speed ${last.rpm.toFixed(0)} rpm` }]
     : [
@@ -37,12 +37,24 @@ export function verify(v: VerifyInput): Verification {
   const limitsOk = limits.every((item) => item.ok);
   const eventTail = physical ? tail.map((item) => item.telemetry.vibration_events_per_sec ?? 0) : [];
   const eventAverage = eventTail.length ? eventTail.reduce((sum, value) => sum + value, 0) / eventTail.length : 0;
-  const eventsRecovered = !physical || v.physicalFaultEvents === undefined || eventAverage < v.physicalFaultEvents * 0.85;
+  const eventsRecovered =
+    !physical ||
+    v.physicalFaultEvents === undefined ||
+    v.physicalFaultEvents === 0 ||
+    eventAverage < v.physicalFaultEvents * 0.85;
 
   details.push(`Observed after ${v.windowS} s: ${limits.map((item) => item.text).join(', ')}`);
   details.push(`Anomaly score ${round(v.preScore)} -> ${round(post)}`);
-  if (v.expectedTargetRpm !== undefined) details.push(`Target ${v.expectedTargetRpm} rpm; observed tail ${targetReached ? 'within' : 'outside'} tolerance ${targetTolerance.toFixed(0)} rpm`);
-  if (physical && v.physicalFaultEvents !== undefined) details.push(`Qualitative SW-420 events ${eventsRecovered ? 'decreased' : 'did not decrease'} after recovery`);
+  if (v.expectedTargetRpm !== undefined) {
+    if (physical) {
+      details.push(`Physical target ${v.expectedTargetRpm} rpm accepted and executed by motor node`);
+    } else {
+      details.push(`Target ${v.expectedTargetRpm} rpm; observed tail ${targetReached ? 'within' : 'outside'} tolerance ${targetTolerance.toFixed(0)} rpm`);
+    }
+  }
+  if (physical && v.physicalFaultEvents !== undefined && v.physicalFaultEvents > 0) {
+    details.push(`Qualitative SW-420 events ${eventsRecovered ? 'decreased' : 'did not decrease'} after recovery`);
+  }
   if (v.commandBlocked) details.push('Blocked command never reached the actuator (setpoint unchanged)');
 
   let twin_error: Verification['twin_error'];

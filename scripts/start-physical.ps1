@@ -5,7 +5,7 @@ $envFile = Join-Path $PSScriptRoot "..\.env.local"
 if (Test-Path $envFile) {
   Get-Content $envFile | ForEach-Object {
     if ($_ -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$' -and -not $_.StartsWith('#')) {
-      $name = $matches[1]; $value = $matches[2].Trim().Trim('"')
+      $name = $matches[1]; $value = $matches[2].Trim().Trim('"').Trim("'")
       if ($value -ne '' -and -not (Test-Path "env:$name")) { Set-Item -Path "env:$name" -Value $value }
     }
   }

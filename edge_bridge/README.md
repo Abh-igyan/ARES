@@ -52,7 +52,9 @@ $env:PHYSICAL_MIN_RPM = "300"
 $env:PHYSICAL_MAX_RPM = "1800"
 $env:MAX_RPM_STEP = "500"
 python -m edge_bridge.serial_bridge
+.\scripts\start-edge-bridge.ps1
 ```
+*(Or simply run `python -m edge_bridge.serial_bridge`; the bridge now automatically loads `.env.local` for `ARES_EDGE_*` keys and port settings, falling back to environment variables if explicitly set).*
 
 The ARES server binds to `127.0.0.1` only. If the bridge runs on another host you must put a TLS reverse proxy in front of ARES; plain HTTP across a LAN is out of scope for this increment.
 

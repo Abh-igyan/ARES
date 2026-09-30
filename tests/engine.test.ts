@@ -376,4 +376,21 @@ describe('control-source simulation and ARES enforcement', () => {
     expect(result.decision).toBe('REJECT');
     expect(engine.adapter.getSetpoint()).toBe(1000);
   });
+
+  it('smoothly steps down motor to zero during gradualStop', () => {
+    const engine = ready();
+    expect(engine.adapter.getSetpoint()).toBe(1000);
+    const stopResult = engine.gradualStop();
+    expect(stopResult.ok).toBe(true);
+    expect(stopResult.starting_rpm).toBe(1000);
+    expect(stopResult.steps).toBeGreaterThan(1);
+
+    // First step should have been dispatched immediately
+    expect(engine.adapter.getSetpoint()).toBeLessThan(1000);
+    expect(engine.adapter.getSetpoint()).toBeGreaterThanOrEqual(300);
+
+    // Step the engine clock forward through the planned schedule
+    for (let i = 0; i < 40; i++) engine.step();
+    expect(engine.adapter.getSetpoint()).toBe(0);
+  });
 });

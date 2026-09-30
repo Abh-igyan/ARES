@@ -1,4 +1,24 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { ScadaSimulator, type CompromiseMode } from '../src/control_source/scadaSimulator';
+
+// Load .env.local so ARES_CONTROL_SIGNING_KEY and settings match the backend
+const envPath = path.resolve(process.cwd(), '.env.local');
+if (fs.existsSync(envPath)) {
+  const content = fs.readFileSync(envPath, 'utf8');
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const match = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (match) {
+      const key = match[1];
+      const val = match[2].trim().replace(/^['"]|['"]$/g, '');
+      if (key && !(key in process.env)) {
+        process.env[key] = val;
+      }
+    }
+  }
+}
 
 const backend = process.env.ARES_BACKEND_URL?.trim() || 'http://localhost:3210';
 const intervalMs = Math.max(250, Number(process.env.CONTROL_SOURCE_INTERVAL_MS ?? 5_000));

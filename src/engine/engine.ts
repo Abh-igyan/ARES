@@ -316,6 +316,52 @@ export class AresEngine {
     return { ok: true };
   }
 
+  gradualStop(reason = 'Operator requested gradual stop') {
+    if (this.sm.state === 'SAFE_MODE') return { ok: false, error: 'Asset is already in safe mode' };
+    const currentRpm = Math.round(this.latest?.rpm ?? this.adapter.getSetpoint() ?? 0);
+    if (currentRpm <= 0) {
+      this.adapter.stop?.();
+      return { ok: true, message: 'Motor is already stopped' };
+    }
+
+    this.audit.append(this.t, 'OPERATOR_ACTION', `${reason}: ramping down from ${currentRpm} rpm to 0 rpm`);
+
+    // Cancel any previous gradual stop steps
+    this.scheduled = this.scheduled.filter((s) => !s.label.startsWith('GRADUAL_STOP_'));
+
+    // Compute descent steps: decrements of up to 350 rpm (well within 500 rpm envelope step limit)
+    const targets: number[] = [];
+    let speed = currentRpm;
+    while (speed > ENVELOPE.rpm_min) {
+      speed = Math.max(ENVELOPE.rpm_min, speed - 350);
+      targets.push(speed);
+      if (speed <= ENVELOPE.rpm_min) break;
+    }
+
+    let delay = 0;
+    for (const target of targets) {
+      if (delay === 0) {
+        this.issueCommand(target, 'operator_console');
+      } else {
+        const stepTarget = target;
+        this.at(delay, `GRADUAL_STOP_STEP: ${stepTarget} rpm`, () => {
+          if (this.sm.state !== 'SAFE_MODE') {
+            this.issueCommand(stepTarget, 'operator_console');
+          }
+        });
+      }
+      delay += 1.0;
+    }
+
+    // Final de-energize step
+    this.at(delay, 'GRADUAL_STOP_COMPLETE: motor stopped (0 rpm)', () => {
+      this.adapter.stop?.();
+      this.audit.append(this.t, 'OPERATOR_ACTION', 'Gradual stop complete: asset de-energized (0 rpm)');
+    });
+
+    return { ok: true, starting_rpm: currentRpm, steps: targets.length + 1, estimated_seconds: delay };
+  }
+
   injectMalformed() {
     this.malformedPending = true;
   }
@@ -933,7 +979,10 @@ export class AresEngine {
     inc.stage = 'VERIFY';
     inc.phase = 'VERIFY';
     this.verifyWindow = [];
-    this.verifyPhysicalFaultEvents = this.latest?.telemetry_profile === 'arduino_ir_sw420' ? this.latest.vibration_events_per_sec : undefined;
+    this.verifyPhysicalFaultEvents =
+      inc.trigger_type === 'PHYSICAL' && this.latest?.telemetry_profile === 'arduino_ir_sw420' && (this.latest.vibration_events_per_sec ?? 0) > 0
+        ? this.latest.vibration_events_per_sec
+        : undefined;
     inc.verify_until = this.t + WORKFLOW.verify_window_s;
     inc.next_at = inc.verify_until;
     this.log(inc, 'VERIFYING', `Observing asset for ${WORKFLOW.verify_window_s} s and comparing with twin prediction`);
@@ -973,7 +1022,6 @@ export class AresEngine {
       twinTrajectory: pending.twinTrajectory,
       executedAny: reachedActuator,
       expectedTargetRpm: pending.targetRpm,
-      targetToleranceRpm: 50,
     });
     pending.record.verification = result;
     const rec = pending.record;

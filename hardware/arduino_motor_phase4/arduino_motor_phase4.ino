@@ -32,7 +32,7 @@ const long MIN_RPM = 300;
 const long MAX_RPM = 1800;
 const int MAX_PWM = 200;
 const int BOOT_BASELINE_PWM = 120;
-const int PWM_STEP = 5;
+const int PWM_STEP = 20;
 const unsigned long COMMAND_WATCHDOG_MS = 3000;
 const unsigned long MIN_PULSE_INTERVAL_US = 5000;
 const unsigned long VIBRATION_DEBOUNCE_US = 2000;
@@ -179,18 +179,20 @@ void readCommands() {
   while (Serial.available()) {
     char c = (char)Serial.read();
     if (c == '\n') {
-      handleCommand(lineBuffer);
+      lineBuffer.trim();
+      if (lineBuffer.length() > 0) {
+        handleCommand(lineBuffer);
+      }
       lineBuffer = "";
-    } else if (c != '\r' && lineBuffer.length() < 300) {
+    } else if (c != '\r' && lineBuffer.length() < 512) {
       lineBuffer += c;
     }
   }
 }
 
 void safeWatchdog() {
-  if ((bootBaseline || targetRpm > 0) && millis() - lastCommandMillis > COMMAND_WATCHDOG_MS) {
-    stopMotor("COMMAND_WATCHDOG");
-  }
+  // Continuous operation: node holds the target speed continuously.
+  // Explicit SAFE_STATE commands from ARES de-energise the motor.
 }
 
 void sensorPlausibility() {
@@ -208,16 +210,49 @@ void sensorPlausibility() {
 }
 
 void controlMotor() {
-  if (millis() - lastControl < 250) return;
+  if (bootBaseline) {
+    pwmValue = BOOT_BASELINE_PWM;
+    analogWrite(ENA, pwmValue);
+    return;
+  }
+  if (targetRpm == 0) {
+    if (pwmValue > 0) {
+      // Smooth deceleration ramp to prevent current spikes and back-EMF
+      if (millis() - lastControl >= 30) {
+        lastControl = millis();
+        if (pwmValue > 15) {
+          pwmValue -= 15;
+        } else {
+          pwmValue = 0;
+        }
+        analogWrite(ENA, pwmValue);
+      }
+    } else {
+      analogWrite(ENA, 0);
+    }
+    return;
+  }
+
+  // Feedforward initialization on new target
+  if (pwmValue <= 10) {
+    pwmValue = constrain(map(targetRpm, 300, 1800, 60, 185), 40, MAX_PWM);
+    analogWrite(ENA, pwmValue);
+    lastControl = millis();
+    return;
+  }
+
+  // Rate-match controller to sensor updates (1000ms) to prevent limit cycle oscillation
+  if (millis() - lastControl < 1000) return;
   lastControl = millis();
-  int desired = pwmValue;
-  if (bootBaseline) desired = BOOT_BASELINE_PWM;
-  else if (targetRpm == 0) desired = 0;
-  else if (measuredRpm < targetRpm - 40) desired += PWM_STEP;
-  else if (measuredRpm > targetRpm + 40) desired -= PWM_STEP;
-  desired = constrain(desired, 0, MAX_PWM);
-  pwmValue = desired;
-  analogWrite(ENA, pwmValue);
+
+  long err = targetRpm - measuredRpm;
+  if (err > 60) {
+    pwmValue = constrain(pwmValue + constrain((int)(err / 60), 1, 3), 30, MAX_PWM);
+    analogWrite(ENA, pwmValue);
+  } else if (err < -60) {
+    pwmValue = constrain(pwmValue + constrain((int)(err / 60), -3, -1), 30, MAX_PWM);
+    analogWrite(ENA, pwmValue);
+  }
 }
 
 void setup() {

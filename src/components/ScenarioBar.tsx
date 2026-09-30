@@ -64,6 +64,7 @@ export default function ScenarioBar({ snap, onBusy }: { snap?: EngineSnapshot; o
           <input className="input" type="number" value={rpm} min={300} max={1800} step={100} onChange={(e) => setRpm(Number(e.target.value))} style={{ width: '80px' }} />
           <span className="sc-label">rpm</span>
           <button className="btn" onClick={() => run({ action: 'command', rpm, tamper }, `Command ${rpm} rpm sent`)}>Send</button>
+          <button className="btn warning" onClick={() => run({ action: 'gradual_stop' }, 'Gradual stop initiated: ramping down to 0 rpm')} title="Smoothly ramp down motor to 0 RPM">Gradual Stop</button>
         </div>
 
         <div style={{ flex: 1 }} />

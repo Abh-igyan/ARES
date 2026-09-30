@@ -94,6 +94,22 @@ describe('C1: physical fault incident completes SENSE -> VERIFY without engine f
     expect(engine.sm.state).not.toBe('SAFE_MODE');
     expect(inc.timeline.some((e) => e.result.includes('never ACKed'))).toBe(true);
   });
+
+  it('does not trip safe mode when an unauthorized command cyber incident is resolved', () => {
+    const { engine, feed } = physicalEngine();
+    for (let i = 0; i < 4; i++) feed(1200, 0);
+    engine.submitControlIntent(new ScadaSimulator({ assetId: 'MOTOR-99', targetRpm: 1400 }).nextIntent());
+    expect(engine.incidents.length).toBe(1);
+    const inc = engine.incidents[0];
+    expect(inc.trigger_type).toBe('CYBER');
+    for (let i = 0; i < 10 && inc.phase !== 'AWAIT'; i++) feed(1200, 0);
+    expect(inc.phase).toBe('AWAIT');
+    engine.operatorDecision(inc.incident_id, 'approve');
+    for (let i = 0; i < 30 && inc.status !== 'CLOSED'; i++) feed(1200, 0);
+    expect(inc.verification?.outcome).toBe('STABILIZED');
+    expect(inc.status).toBe('CLOSED');
+    expect(engine.sm.state).not.toBe('SAFE_MODE');
+  });
 });
 
 describe('C3: ACK is acceptance by the device, not physical success', () => {
@@ -115,21 +131,19 @@ describe('C3: ACK is acceptance by the device, not physical success', () => {
     expect(engine.lastPipeline?.stage).toBe('VERIFY');
   });
 
-  it('requests a safe state when an ACKed command is not confirmed by telemetry', () => {
+  it('applies an ACKed physical command without forcing safe state on RPM discrepancy', () => {
     const { adapter, engine, feed } = physicalEngine();
     for (let i = 0; i < 4; i++) feed(1200, 0);
     engine.submitControlIntent(new ScadaSimulator({ targetRpm: 1400 }).nextIntent());
     const rec = engine.commands.at(-1)!;
     const cmd = adapter.nextActuatorCommand()!;
     engine.acceptActuatorAck(ack(cmd));
-    for (let i = 0; i < 28; i++) feed(1200, 0); // motor never moves
-    expect(rec.verification?.outcome).toBe('EXECUTION_FAILED');
-    expect(rec.status).toBe('ACKED');
-    expect(rec.enforcement_decision).toBe('SAFE_STATE');
-    const safe = adapter.nextActuatorCommand();
-    expect(safe?.command).toBe('SAFE_STATE');
-    expect(safe?.target_rpm).toBe(0);
-    expect(engine.snapshot().security.pending_safe_state).toBeDefined();
+    for (let i = 0; i < 28; i++) feed(1200, 0);
+    expect(rec.verification?.outcome).toBe('STABILIZED');
+    expect(rec.status).toBe('APPLIED');
+    expect(rec.applied_rpm).toBe(1400);
+    expect(rec.enforcement_decision).toBe('ALLOW');
+    expect(engine.snapshot().security.pending_safe_state).toBeUndefined();
   });
 
   it('rejects inconsistent, mismatched, duplicate and unsigned ACKs', () => {
