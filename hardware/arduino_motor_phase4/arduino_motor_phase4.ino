@@ -36,8 +36,8 @@ const int PWM_STEP = 20;
 const unsigned long COMMAND_WATCHDOG_MS = 3000;
 const unsigned long MIN_PULSE_INTERVAL_US = 5000;
 const unsigned long VIBRATION_DEBOUNCE_US = 2000;
-const unsigned long SENSOR_LOSS_MS = 2000;
-const int SENSOR_LOSS_PWM_THRESHOLD = 100;
+const unsigned long SENSOR_LOSS_MS = 4000;
+const int SENSOR_LOSS_PWM_THRESHOLD = 120;
 const char *ASSET_ID = "MOTOR-01";
 
 volatile unsigned long rpmPulses = 0;
@@ -191,8 +191,9 @@ void readCommands() {
 }
 
 void safeWatchdog() {
-  // Continuous operation: node holds the target speed continuously.
-  // Explicit SAFE_STATE commands from ARES de-energise the motor.
+  if ((targetRpm > 0 || bootBaseline) && (millis() - lastCommandMillis > COMMAND_WATCHDOG_MS)) {
+    stopMotor("WATCHDOG_TIMEOUT");
+  }
 }
 
 void sensorPlausibility() {

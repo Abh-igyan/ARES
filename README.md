@@ -1,98 +1,103 @@
 # ARES: Autonomous Rugged Edge Sentinel
 
-Tata Technologies InnoVent-27 · Stage 2 Virtual POC · Category 3.2.2.5 (Edge AI for connected, secure and intelligent industrial systems)
+**Tata Technologies InnoVent-27 | Stage 2 Prototype**  
+**Category 3.2.2.5:** Edge for connected, secure and intelligent industrial systems
 
-ARES is an edge-native decision layer. It turns motor telemetry and cyber-physical events into **policy-gated, digital-twin-validated, auditable actions**. The AI can detect, diagnose and explain. It can never drive the actuator directly.
+ARES is an edge-native orchestration node designed to protect critical cyber-physical systems (like manufacturing motors, grid actuators, and turbines). 
 
+Traditional IT firewalls only inspect network traffic; they do not understand the physics of the machines they protect. An attacker with stolen credentials—or even a legitimate operator making a mistake—can send a network-valid command that physically destroys a machine. 
+
+ARES sits directly at the physical boundary (Edge). It turns raw telemetry and external cyber commands into **policy-gated, digital-twin-validated, and cryptographically verified actions**. It never allows external systems to drive the actuator directly without passing a rigorous deterministic pipeline.
+
+---
+
+## 🏗️ System Architecture
+
+ARES operates on a strict, deterministic, six-stage decision pipeline running at 4 Hz:
+
+```text
+SENSE ➔ DIAGNOSE ➔ VALIDATE ➔ APPROVE ➔ EXECUTE ➔ VERIFY
 ```
-SENSE -> REASON -> VALIDATE -> ACT -> VERIFY -> LEARN
-```
 
-## Quick start
+1. **SENSE:** Ingests live hardware telemetry (RPM, vibration) and cryptographic commands. Parses payloads and filters malformed packets.
+2. **DIAGNOSE:** Retrospectively assesses telemetry for physical anomalies (e.g., mechanical vibration spikes) and assesses cyber-commands for trust (HMAC-SHA256, freshness, sequence, provenance).
+3. **VALIDATE (Digital Twin):** Before any command is executed, ARES simulates the requested command against a Digital Twin. If a requested 3000 RPM command would exceed the physical operating envelope of the motor, it is rejected deterministically.
+4. **APPROVE (Policy Engine):** Evaluates validated intents against hard-coded factory policies. High-risk commands are routed for Operator PIN approval.
+5. **EXECUTE:** Translates approved intents into bounded, cryptographically signed actuator payloads sent to the Edge Bridge.
+6. **VERIFY (Closed-Loop Feedback):** ARES continuously monitors telemetry post-execution. If the physical outcome diverges from the cyber command (e.g., motor is jammed), ARES detects the divergence and forces an automatic `SAFE_STATE`.
 
-Requirements: Node.js 20+ (tested on Node 22, Windows 11).
+---
 
+## 🚀 Current Progress & Prototype Status
+
+The current repository contains a fully functioning **Hardware-in-the-Loop** demonstration:
+
+* **Hardware Actuator:** Arduino Uno controlling a DC motor via PWM.
+* **Hardware Sensors:** IR RPM sensor and SW-420 vibration sensor.
+* **Edge Bridge:** A Python daemon that interfaces with the Arduino over USB/Serial, normalizing telemetry into JSON and forwarding it to ARES over HTTP.
+* **ARES Engine:** The core orchestration node, implemented in framework-free TypeScript for high portability.
+* **Operator Console:** A Next.js SCADA dashboard displaying live metrics, physical/cyber incidents, and the deterministic pipeline timeline.
+* **Security Enforcement:** Cryptographic validation (HMAC SHA-256) is fully implemented. The edge routes require bearer tokens.
+* **Threat Simulation:** Includes a standalone Python hacker script (`scripts/hacker_attack.py`) that successfully generates MITM, Replay, and Digital-Twin attacks—all of which are quarantined at the ARES boundary.
+
+---
+
+## 🛠️ Tech Stack
+
+* **Core Engine:** TypeScript (Zero-dependency, deterministic engine)
+* **Web & API Gateway:** Next.js (React), Server-Sent Events (SSE) for sub-second telemetry streaming
+* **Hardware / Actuator:** Arduino C++ (AVR)
+* **Edge Bridge & Threat Scripts:** Python (PySerial, Requests, HMAC)
+* **Styling:** Custom SCADA-style CSS (No external UI libraries)
+
+---
+
+## 🚦 Quick Start
+
+### 1. Run the Dashboard & Engine
+Requirements: Node.js 20+ (tested on Windows 11).
 ```bash
+# Install dependencies
 npm install
-npm run demo          # production build + server on http://localhost:3210
+
+# Start the production build
+npm run build
+npm run start
 ```
+The ARES Operator Console will be available at `http://localhost:3210`.
 
-Other commands:
+### 2. Connect the Hardware (Optional)
+If running the physical Arduino prototype:
+1. Flash `hardware/arduino_motor_phase4/arduino_motor_phase4.ino` to your Arduino.
+2. Ensure the Python environment is set up: `pip install -r edge_bridge/requirements.txt`.
+3. Run the edge bridge: `scripts\start-edge-bridge.cmd` (or `python edge_bridge/serial_bridge.py`).
+4. Set `.env.local` to include `ASSET_MODE=physical` and restart the Next.js server.
 
+### 3. Run the Cyber Attack Simulator
+To demonstrate the cryptographic firewall blocking attacks:
 ```bash
-npm run dev           # dev server on :3210
-npm test              # unit + end-to-end scenario tests
-npm run control-source # separate simulated SCADA/PLC SET_RPM source
-npm run scenario -- C # headless run of scenario C, prints full audit timeline
-npm run evaluate      # baseline comparison, 150 seeded runs, writes data/evaluation.json
+python scripts/hacker_attack.py
 ```
 
-## Physical Arduino mode
+---
 
-ARES can consume the existing Arduino Uno motor prototype without replacing the simulator. Set `ASSET_MODE=physical` for the Next.js process and run the separate Python bridge described in [`edge_bridge/README.md`](edge_bridge/README.md). The bridge reads the Arduino at 115200 baud, parses RPM, IR pulse count, and SW-420 vibration events/sec, then posts to `POST /api/telemetry`.
+## 📂 Directory Structure
 
-Physical control uses the same signed SCADA intent boundary as simulation. The dashboard convenience actions `SCADA 1400` and `SCADA unsafe` never access the executor or serial port directly. Physical commands are bounded to 300-1800 RPM with a 500 RPM step limit. Arduino runs a bounded PWM-120 baseline for at most 3 s after boot, caps PWM at 200, ramps gradually, and remains running while the bridge refreshes the accepted command lease. If refreshes stop, the Arduino watchdog stops the motor after three seconds.
-
-Physical telemetry continues through ARES ingestion, deterministic detection and diagnosis, digital-twin validation, policy, provenance, execution gating, verification, learning, and audit. Phase 4 adds a signed, safety-bounded actuator queue and Arduino ACK path; the simulator remains the default when `ASSET_MODE` is unset or `simulated`.
-
-### Security increment 1 (2026-09-28)
-
-See [`docs/security_review_2026-09-28.md`](docs/security_review_2026-09-28.md) for the full review. In short:
-
-- Edge routes (`/api/telemetry`, `/api/actuator/*`) require the `ARES_EDGE_API_TOKEN` bearer token; ACKs are HMAC-signed by the bridge. Every failed check is a `SECURITY` audit event and a counter in the **Cyber attack demonstrations** panel.
-- An Arduino ACK moves a command to `ACKED`; only telemetry verification moves it to `APPLIED`. An ACKed command that never reaches its target requests `SAFE_STATE` through the normal policy/grant path.
-- Fail-safe is deliverable: `SAFE_STATE` (0 rpm) is the one command allowed below the envelope, in the stopping direction only. Expired or NACKed commands never block the queue.
-- Control-intent signatures cover the `channel`, use full-length HMAC tags, are compared in constant time, and never advance anti-replay state for unauthenticated messages.
-- The audit log is a SHA-256 hash chain; the dashboard shows whether it verifies.
-- Physical mode fails closed: without real `ARES_EDGE_*` secrets ARES ingests telemetry but refuses actuation. Copy `.env.example` to `.env.local` and generate the secrets.
-- The firmware adds `SAFE_STATE` and an RPM-sensor-loss guard and must be re-flashed.
-
-To revert the whole increment: `git checkout pre-security-increment-1` (tag on the last commit before it).
-
-The SW-420 value is a qualitative transition count only. It is shown as `vibration events/sec` and is never treated as acceleration, RMS, g-force, or simulator `mm/s` vibration.
-
-Optional AI explanations: create `.env.local` with `ANTHROPIC_API_KEY=...`. Without a key ARES uses a deterministic template, which is the intended offline/edge behaviour.
-
-## What is in the demo
-
-| Key | Scenario | What ARES does |
-|---|---|---|
-| A | Normal operation | Trusted 1100 rpm command passes trust, policy and twin. No incident. |
-| B | Bearing degradation | Detects vibration, diagnoses mechanical fault, twin sizes a speed cut, executes, verifies STABILIZED. |
-| C | MITM command tampering | 1200 rpm rewritten to 3000 rpm in transit. Signature and journal mismatch. Command rejected, remote isolation needs operator approval. Motor never sees 3000. |
-| D | Vibration sensor spoofing | Sensor reports healthy, but heat and current disagree with physics. Low-confidence diagnosis, human approval, then fail-safe SAFE_MODE when recovery cannot be verified. |
-| E | Unsafe authorized setpoint | Trusted operator asks for 1900 rpm, above the 1800 rpm physical envelope. ARES rejects it before actuation; the asset stays at its current speed. |
-
-## Project layout
-
-```
+```text
 src/engine/      ARES core, framework-free TypeScript (portable to an edge gateway)
-  physics.ts       Level-2 motor model shared by simulator and twin
-  simulator.ts     the "real" asset, with hidden faults and noise
-  ingest.ts        schema, sequence and freshness validation
-  physicalArduinoAssetAdapter.ts  HTTP-fed Arduino telemetry and actuator queue
-  detection.ts     rules + twin residuals + Mahalanobis residual model
-  cyber.ts         HMAC-signed commands, operator journal, deterministic MITM simulator
-  diagnosis.ts     evidence fusion with uncertainty and alternatives
-  actions.ts       bounded candidate generation
-  policy.ts        12 deterministic policies + execution grants
-  twin.ts          counterfactual rollout and safe-speed search
-  executor.ts      only accepts policy-minted grants
-  verification.ts  observed vs predicted outcome
-  learning.ts      outcome memory
-  audit.ts         append-only hash-chained log, also written to data/audit.jsonl
-  secrets.ts       secret registry (env vars, demo fallbacks flagged, key ids)
-  actuatorProtocol.ts  signed SET_RPM/SAFE_STATE commands and signed ACKs
-  engine.ts        orchestrator and state machine wiring
-  explain.ts       read-only LLM explanation with template fallback
-  baseline.ts      alert-only and rules-only comparison
-src/app/         Next.js dashboard and API routes (SSE stream at /api/stream)
-  api/telemetry/  normalized external edge telemetry ingress
-src/components/  dashboard panels
-tests/           vitest suite
-scripts/         headless scenario runner and evaluation
-edge_bridge/     Python pyserial bridge for the Arduino USB serial link
-docs/            DEMO_SCRIPT.md, architecture.md, evaluation.md
+  physics.ts       Motor model for Digital Twin predictive validation
+  ingest.ts        Schema, sequence, and freshness validation
+  cyber.ts         HMAC-signed command validation
+  diagnosis.ts     Deterministic incident evidence generation
+  policy.ts        Deterministic execution policies
+  twin.ts          Counterfactual rollout and safe-speed search
+  executor.ts      Execution generation and edge dispatch
+  verification.ts  Observed vs. predicted outcome tracking
+  audit.ts         Append-only hash-chained log
+src/app/         Next.js SCADA dashboard and API ingress routes
+src/components/  Industrial dashboard UI components
+scripts/         Headless scenario runners and Python attacker scripts
+edge_bridge/     Python PySerial bridge for the Arduino hardware link
+hardware/        Arduino C++ firmware for the motor node
+docs/            Detailed system designs and architecture documentation
 ```
-
-See `docs/DEMO_SCRIPT.md` before presenting. See [`docs/control_source_enforcement.md`](docs/control_source_enforcement.md) for the control-source contract and six-stage audit.

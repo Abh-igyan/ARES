@@ -1,7 +1,8 @@
 'use client';
 
 export async function control(body: Record<string, unknown>) {
-  const res = await fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const pin = typeof window !== 'undefined' ? localStorage.getItem('ares_pin') || '' : '';
+  const res = await fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-ares-pin': pin }, body: JSON.stringify(body) });
   return res.json();
 }
 

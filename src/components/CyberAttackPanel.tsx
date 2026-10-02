@@ -58,14 +58,15 @@ export default function CyberAttackPanel({ snap }: { snap: EngineSnapshot }) {
   const demoKeys = sec.secrets.filter((s) => !s.configured);
 
   return (
-    <div className="panel">
-      <div className="panel-title">
-        Cyber attack demonstrations <span className="tag policy">rejected before the actuator</span>
+    <div className="panel" style={{ border: '1px solid var(--crit)', background: '#1c1616', marginTop: 12 }}>
+      <div className="panel-title" style={{ color: 'var(--crit)' }}>
+        External Threat Vectors (Simulation) <span className="tag policy" style={{ marginLeft: 12 }}>Blocked at Edge</span>
         <span className="spacer" />
         <span className={`small ${sec.audit_chain.ok ? 'good' : 'bad'}`} title={`chain ${sec.audit_chain.chain_id} head ${sec.audit_chain.head}`}>
           audit chain {sec.audit_chain.ok ? 'intact' : `BROKEN at ${sec.audit_chain.broken_at}`} · {sec.audit_chain.checked} records
         </span>
       </div>
+      <div className="muted small" style={{ marginBottom: 12 }}>Inject simulated external threats against the ARES cyber-physical firewall. These represent compromised external nodes, not ARES itself.</div>
       <div className="attack-grid">
         {ATTACKS.map((a) => (
           <button key={a.id} className="btn attack" disabled={busy !== undefined} onClick={() => void run(a)} title={a.hint}>

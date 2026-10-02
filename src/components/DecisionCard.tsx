@@ -142,21 +142,21 @@ export default function DecisionCard({ inc, pending, onMsg }: { inc?: Incident; 
                 ))}
               </div>
               
-              <div className="explain">
-                <div className="panel-title" style={{ marginBottom: 4 }}>
-                  AI Explanation <span className="tag ai">read-only</span>
+              <div className="explain" style={{ borderTop: '1px solid var(--border)', paddingTop: 12, marginTop: 12 }}>
+                <div className="panel-title" style={{ marginBottom: 8 }}>
+                  Incident Report <span className="tag ai">LLM Assisted</span>
                   <span className="spacer" />
-                  <button className="btn" onClick={explain} disabled={loading}>
-                    {loading ? 'Explaining…' : exp ? 'Refresh' : 'Generate'}
+                  <button className="btn ghost" onClick={explain} disabled={loading} style={{ border: '1px solid var(--border)' }}>
+                    {loading ? 'Generating...' : exp ? 'Refresh Report' : 'Generate Report'}
                   </button>
                 </div>
                 {exp && (
-                  <>
+                  <div style={{ background: 'var(--bg)', padding: '8px 12px', borderLeft: '2px solid var(--ai)' }}>
                     <div className="small muted">
-                      source: <b className={exp.source === 'llm' ? 'good' : 'warnc'}>{exp.source === 'llm' ? `LLM (${exp.model})` : 'fallback template'}</b>
+                      Source: <b className={exp.source === 'llm' ? 'good' : 'warnc'}>{exp.source === 'llm' ? `LLM (${exp.model})` : 'Fallback template'}</b>
                     </div>
-                    <p style={{marginTop: 4, fontSize: '0.9rem'}}>{exp.text}</p>
-                  </>
+                    <p style={{ marginTop: 6, fontSize: '12px', lineHeight: 1.5, color: 'var(--text)' }}>{exp.text}</p>
+                  </div>
                 )}
               </div>
             </div>

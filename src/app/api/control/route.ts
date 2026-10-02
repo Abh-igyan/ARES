@@ -15,6 +15,10 @@ export async function POST(req: Request) {
     return json({ ok: false, error: 'invalid JSON' }, 400);
   }
   const engine = getEngine();
+  if (body.action !== 'control_intent' && req.headers.get('x-ares-pin') !== '1234') {
+    return json({ ok: false, error: 'Unauthorized: invalid or missing Operator PIN. Use 1234' }, 401);
+  }
+
   switch (body.action) {
     case 'scenario': {
       try {

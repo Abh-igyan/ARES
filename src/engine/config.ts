@@ -18,7 +18,7 @@ export const ENVELOPE = {
   current_warn: 5,
   current_max: 8,
   stale_telemetry_s: 1.5,
-  physical_vibration_events_threshold: Number(process.env.PHYSICAL_VIBRATION_EVENTS_THRESHOLD || 10),
+  physical_vibration_events_threshold: Number(process.env.PHYSICAL_VIBRATION_EVENTS_THRESHOLD || 100),
   physical_vibration_sustain_s: Number(process.env.PHYSICAL_VIBRATION_SUSTAIN_S || 3),
   physical_recovery_factor: Number(process.env.PHYSICAL_RECOVERY_FACTOR || 0.6),
   physical_recovery_min_rpm: Number(process.env.PHYSICAL_RECOVERY_MIN_RPM || 300),

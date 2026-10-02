@@ -47,24 +47,24 @@ export default function Dashboard() {
 
   return (
     <main className="shell">
-      <header className="header">
+      <header className="header" style={{ marginBottom: 16 }}>
         <div className="brand">
           <h1>
-            AR<span>E</span>S
+            ARES <span>EDGE</span>
           </h1>
-          <small>Deterministic modular orchestration for cyber-physical decision systems</small>
+          <small>Cyber-Physical Orchestration Node</small>
         </div>
         <span className="spacer" />
-        {msg && <span className="chip" style={{ color: 'var(--accent)', borderColor: 'var(--accent)' }}>{msg}</span>}
+        {msg && <span className="chip" style={{ color: 'var(--warn)', borderColor: 'var(--warn)', background: '#f59e0b22' }}>{msg}</span>}
         <span className="chip">
-          <span className={`dot ${connected ? 'live' : ''}`} /> {connected ? 'Engine ONLINE' : 'Connecting…'}
+          <span className={`dot ${connected ? 'live' : ''}`} /> {connected ? 'SYS ONLINE' : 'SYS OFFLINE'}
         </span>
         {snap && (
           <>
-            <span className="chip">Asset ID: <b>{snap.asset.id}</b></span>
-            <span className="chip"><span className={`dot ${snap.assetConnection.connected ? 'live' : ''}`} /> Edge {snap.assetConnection.connected ? 'ONLINE' : 'OFFLINE'}</span>
-            <span className="chip" style={{color: 'var(--text)', backgroundColor: '#3b82f640'}}>
-              Mode: <b>{snap.assetRuntimeMode === 'physical' ? 'Physical' : 'Simulated'}</b>
+            <span className="chip" style={{ borderColor: 'var(--border)' }}>Asset ID: <b style={{ color: 'var(--text)' }}>{snap.asset.id}</b></span>
+            <span className="chip" style={{ borderColor: 'var(--border)' }}><span className={`dot ${snap.assetConnection.connected ? 'live' : ''}`} /> Actuator: {snap.assetConnection.connected ? 'OK' : 'ERR'}</span>
+            <span className="chip" style={{ borderColor: 'var(--accent)', color: 'var(--accent)', background: '#56b6c215' }}>
+              Mode: <b>{snap.assetRuntimeMode === 'physical' ? 'PHYSICAL' : 'SIMULATED'}</b>
             </span>
           </>
         )}

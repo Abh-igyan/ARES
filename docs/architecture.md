@@ -27,7 +27,6 @@ flowchart TD
   EXEC --> VER[Verification<br/>observed vs predicted]
   VER -->|failed| SAFE[Fail-safe SAFE_MODE]
   VER --> LEARN[Outcome memory]
-  DIAG -.read-only.-> LLM[LLM explanation]
   POL --> AUD[(Append-only audit<br/>data/audit.jsonl)]
   EXEC --> AUD
   VER --> AUD
@@ -90,4 +89,4 @@ Command lifecycle in physical mode: `DISPATCHED` (queued, signed, expires in 3 s
 
 ## What is simulated
 
-The motor, its faults, the sensor spoofing and the man-in-the-middle are all simulated and deterministic per seed. No real network traffic is intercepted. The dashboard tags simulated content, twin predictions, deterministic policy output and AI text separately (FR-12).
+The motor, its faults, the sensor spoofing and the man-in-the-middle are all simulated and deterministic per seed. No real network traffic is intercepted. The dashboard tags simulated content, twin predictions, and deterministic policy output separately (FR-12).
